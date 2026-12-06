@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+server/deskora.db
+server/deskora.db-journal
+server/.secret
+.env

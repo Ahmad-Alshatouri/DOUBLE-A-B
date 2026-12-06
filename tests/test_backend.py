@@ -1,0 +1,129 @@
+"""End-to-end API & RBAC test suite for Deskora v1 shared backend."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from server import app as server_app  # noqa: E402
+from server import db  # noqa: E402
+
+
+class DeskoraBackendTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmpdir = tempfile.TemporaryDirectory()
+        cls.db_path = Path(cls.tmpdir.name) / "test_deskora.db"
+        db.init_db(cls.db_path)
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server_app.DeskoraHandler)
+        cls.httpd.db_path = str(cls.db_path)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.tmpdir.cleanup()
+
+    def request(self, method: str, path: str, body=None, token: str | None = None):
+        url = f"http://127.0.0.1:{self.port}{path}"
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read().decode("utf-8"))
+
+    def login(self, email: str, password: str) -> str:
+        status, data = self.request("POST", "/api/auth/login", {"email": email, "password": password})
+        self.assertEqual(status, 200)
+        return data["token"]
+
+    def test_health_and_demo_users(self) -> None:
+        status, data = self.request("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+
+        status, users_data = self.request("GET", "/api/auth/demo-users")
+        self.assertEqual(status, 200)
+        roles = {u["role"] for u in users_data["users"]}
+        self.assertEqual(roles, {"admin", "member", "viewer"})
+
+    def test_viewer_cannot_mutate_workspace_but_can_set_preferences(self) -> None:
+        viewer_token = self.login("jamie@deskora.app", "viewer123")
+
+        s1, _ = self.request("POST", "/api/tasks", {"title": "Blocked"}, token=viewer_token)
+        self.assertEqual(s1, 403)
+
+        s2, _ = self.request("POST", "/api/tasks/tsk_1/comments", {"body": "Blocked @alex"}, token=viewer_token)
+        self.assertEqual(s2, 403)
+
+        s3, pref = self.request("PATCH", "/api/preferences", {"theme": "dark", "lang": "tr"}, token=viewer_token)
+        self.assertEqual(s3, 200)
+        self.assertEqual(pref["user"]["theme"], "dark")
+        self.assertEqual(pref["user"]["lang"], "tr")
+
+    def test_shared_task_assignee_comment_mention_notification_and_activity(self) -> None:
+        member_token = self.login("sam@deskora.app", "member123")
+        admin_token = self.login("alex@deskora.app", "admin123")
+
+        # Member creates task assigned to Admin
+        status, created = self.request(
+            "POST",
+            "/api/tasks",
+            {"title": "Deploy Check", "assigneeId": "usr_admin_alex", "scope": "shared"},
+            token=member_token,
+        )
+        self.assertEqual(status, 201)
+        task_id = created["id"]
+
+        # Member posts comment mentioning @alex
+        status, cmt = self.request(
+            "POST",
+            f"/api/tasks/{task_id}/comments",
+            {"body": "Hey @alex please check deployment."},
+            token=member_token,
+        )
+        self.assertEqual(status, 201)
+        self.assertIn("usr_admin_alex", cmt["mentions"])
+
+        # Admin sees notification and activity feed
+        status, ws = self.request("GET", "/api/workspace", token=admin_token)
+        self.assertEqual(status, 200)
+        self.assertTrue(any(n["type"] == "mention" and n["entityId"] == task_id for n in ws["notifications"]))
+        self.assertTrue(any(a["action"] == "COMMENT_MENTION" and a["entityId"] == task_id for a in ws["activityFeed"]))
+
+        # Admin marks all notifications read
+        status, _ = self.request("POST", "/api/notifications/read-all", {}, token=admin_token)
+        self.assertEqual(status, 200)
+
+    def test_admin_only_role_change(self) -> None:
+        member_token = self.login("sam@deskora.app", "member123")
+        s_forbidden, _ = self.request(
+            "PATCH",
+            "/api/admin/users/usr_viewer_jamie",
+            {"role": "member"},
+            token=member_token,
+        )
+        self.assertEqual(s_forbidden, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

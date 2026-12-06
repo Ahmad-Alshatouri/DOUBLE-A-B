@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: deskora-shared-hub
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: DESKORA_DB_PATH
+        value: /data/deskora.db
+      - key: DESKORA_SECRET
+        generateValue: true
+    disk:
+      name: deskora-data
+      mountPath: /data
+      sizeGB: 1

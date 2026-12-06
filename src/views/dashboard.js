@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Deskora v0 — Dashboard View
+   Deskora v1 — Dashboard View (RBAC & Shared Activity Aware)
    ========================================================================== */
 
 (function (global) {
@@ -7,17 +7,26 @@
 
   const Deskora = (global.Deskora = global.Deskora || {});
 
+  function priorityBadge(p) {
+    if (p === "urgent") return "badge-danger";
+    if (p === "high") return "badge-warning";
+    if (p === "medium") return "badge-accent";
+    return "badge-subtle";
+  }
+
   function render(container, ctx) {
-    const { Store, Auth } = Deskora;
+    const { Store, Auth, I18n } = Deskora;
+    const t = I18n.t;
     const state = Store.getState();
     const user = Auth.getCurrentUser();
     const { escapeHtml, toISODate, formatDateShort, formatRelativeTime } = Store;
     const today = toISODate(new Date());
+    const canWrite = Store.canWrite(user);
 
-    const visibleTasks = state.tasks.filter((t) => Store.canSeeItem(user, t));
-    const openTasks = visibleTasks.filter((t) => t.status !== "done");
-    const dueTodayTasks = openTasks.filter((t) => t.dueDate === today);
-    const overdueTasks = openTasks.filter((t) => t.dueDate && t.dueDate < today);
+    const visibleTasks = state.tasks.filter((item) => Store.canSeeItem(user, item));
+    const openTasks = visibleTasks.filter((item) => item.status !== "done");
+    const dueTodayTasks = openTasks.filter((item) => item.dueDate === today);
+    const overdueTasks = openTasks.filter((item) => item.dueDate && item.dueDate < today);
 
     const visibleNotes = state.notes.filter((n) => Store.canSeeItem(user, n));
     const visibleEvents = state.events
@@ -30,115 +39,122 @@
     );
     const focusMinutesToday = mySessionsToday.reduce((sum, s) => sum + (Number(s.minutes) || 0), 0);
 
-    const roleInfo = Auth.ROLE_INFO[user.role] || Auth.ROLE_INFO.user;
+    const roleInfo = Auth.ROLE_INFO[user.role] || Auth.ROLE_INFO.viewer;
     const hour = new Date().getHours();
-    const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+    const greeting =
+      hour < 12 ? t("greeting_morning") : hour < 18 ? t("greeting_afternoon") : t("greeting_evening");
 
     container.innerHTML = `
       <div class="card" style="margin-bottom: 16px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
         <div>
           <h3 style="margin:0 0 4px 0; font-size:18px;">${escapeHtml(greeting)}, ${escapeHtml(user.name)}</h3>
           <div class="text-muted" style="font-size:13px;">
-            Signed in as <span class="badge ${roleInfo.badgeClass}">${escapeHtml(roleInfo.label)}</span>
-            · ${escapeHtml(roleInfo.description)}
+            <span class="badge ${roleInfo.badgeClass}">${escapeHtml(Auth.getRoleLabel(user.role))}</span>
+            · ${escapeHtml(Auth.getRoleDesc(user.role))}
           </div>
         </div>
         <div class="toolbar-group">
-          <button type="button" class="btn btn-sm" data-dash-nav="timer">Start Focus Timer</button>
-          <button type="button" class="btn btn-sm btn-primary" data-dash-nav="tasks">View All Tasks</button>
+          <button type="button" class="btn btn-sm" data-dash-nav="activity">${escapeHtml(t("nav_activity"))}</button>
+          <button type="button" class="btn btn-sm btn-primary" data-dash-nav="tasks">${escapeHtml(t("nav_tasks"))}</button>
         </div>
       </div>
 
       <div class="kpi-grid">
         <div class="kpi-card" data-dash-nav="tasks">
-          <div class="kpi-label">Active Tasks</div>
+          <div class="kpi-label">${escapeHtml(t("active_tasks"))}</div>
           <div class="kpi-value">${openTasks.length}</div>
-          <div class="kpi-foot">${dueTodayTasks.length} due today · ${overdueTasks.length} overdue</div>
+          <div class="kpi-foot">${dueTodayTasks.length} today · ${overdueTasks.length} overdue</div>
         </div>
         <div class="kpi-card" data-dash-nav="timer">
-          <div class="kpi-label">Focus Today</div>
+          <div class="kpi-label">${escapeHtml(t("focus_today"))}</div>
           <div class="kpi-value">${focusMinutesToday}m</div>
-          <div class="kpi-foot">${mySessionsToday.length} completed session(s)</div>
+          <div class="kpi-foot">${mySessionsToday.length} session(s)</div>
         </div>
         <div class="kpi-card" data-dash-nav="notes">
-          <div class="kpi-label">Notes</div>
+          <div class="kpi-label">${escapeHtml(t("notes_label"))}</div>
           <div class="kpi-value">${visibleNotes.length}</div>
           <div class="kpi-foot">${visibleNotes.filter((n) => n.pinned).length} pinned</div>
         </div>
         <div class="kpi-card" data-dash-nav="calendar">
-          <div class="kpi-label">Upcoming Events</div>
+          <div class="kpi-label">${escapeHtml(t("upcoming_events"))}</div>
           <div class="kpi-value">${visibleEvents.length}</div>
-          <div class="kpi-foot">${visibleEvents[0] ? `Next: ${formatDateShort(visibleEvents[0].date)}` : "Clear schedule"}</div>
+          <div class="kpi-foot">${visibleEvents[0] ? formatDateShort(visibleEvents[0].date) : "—"}</div>
         </div>
         <div class="kpi-card" data-dash-nav="files">
-          <div class="kpi-label">File Vault</div>
+          <div class="kpi-label">${escapeHtml(t("file_vault"))}</div>
           <div class="kpi-value">${visibleFiles.length}</div>
-          <div class="kpi-foot">Stored locally</div>
+          <div class="kpi-foot">${escapeHtml(Store.isBackendMode() ? t("backend_shared") : "Local")}</div>
         </div>
       </div>
 
       <div class="dashboard-grid">
         <div style="display:flex; flex-direction:column; gap:16px;">
-          <div class="card">
-            <div class="card-header">
-              <h3 class="card-title">Quick Capture</h3>
-              <span class="badge badge-subtle">Saves immediately</span>
-            </div>
-            <form id="dash-quick-capture">
-              <div class="form-row">
-                <div class="form-group">
-                  <label for="qc-type">Type</label>
-                  <select id="qc-type">
-                    <option value="task">Task</option>
-                    <option value="note">Quick Note</option>
-                  </select>
+          ${
+            canWrite
+              ? `
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">${escapeHtml(t("quick_capture"))}</h3>
+                    <span class="badge badge-subtle">Shared</span>
+                  </div>
+                  <form id="dash-quick-capture">
+                    <div class="form-row">
+                      <div class="form-group">
+                        <label for="qc-type">Type</label>
+                        <select id="qc-type">
+                          <option value="task">Shared Task</option>
+                          <option value="note">Quick Note</option>
+                        </select>
+                      </div>
+                      <div class="form-group">
+                        <label for="qc-priority">Priority / Folder</label>
+                        <select id="qc-priority">
+                          <option value="medium">Medium / Personal</option>
+                          <option value="high">High / Work</option>
+                          <option value="urgent">Urgent / Ideas</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="form-group">
+                      <label for="qc-title">Title</label>
+                      <input id="qc-title" type="text" required placeholder="e.g. Review shared API endpoints..." />
+                    </div>
+                    <div style="display:flex; justify-content:flex-end;">
+                      <button type="submit" class="btn btn-primary btn-sm">${escapeHtml(t("add_to_workspace"))}</button>
+                    </div>
+                  </form>
                 </div>
-                <div class="form-group">
-                  <label for="qc-priority">Priority / Folder</label>
-                  <select id="qc-priority">
-                    <option value="medium">Medium Priority / Personal</option>
-                    <option value="high">High Priority / Work</option>
-                    <option value="urgent">Urgent / Ideas</option>
-                    <option value="low">Low Priority / Personal</option>
-                  </select>
-                </div>
-              </div>
-              <div class="form-group">
-                <label for="qc-title">Title</label>
-                <input id="qc-title" type="text" required placeholder="e.g. Draft release checklist or jot down an idea..." />
-              </div>
-              <div style="display:flex; justify-content:flex-end;">
-                <button type="submit" class="btn btn-primary btn-sm">Add to Workspace</button>
-              </div>
-            </form>
-          </div>
+              `
+              : ""
+          }
 
           <div class="card">
             <div class="card-header">
-              <h3 class="card-title">Priority &amp; Due Tasks</h3>
-              <button type="button" class="btn btn-xs btn-ghost" data-dash-nav="tasks">Open Tasks</button>
+              <h3 class="card-title">${escapeHtml(t("priority_tasks"))}</h3>
+              <button type="button" class="btn btn-xs btn-ghost" data-dash-nav="tasks">${escapeHtml(t("nav_tasks"))}</button>
             </div>
             ${
               openTasks.length === 0
-                ? `<div class="empty-state">All caught up! No active tasks.</div>`
+                ? `<div class="empty-state">All caught up!</div>`
                 : `<div class="task-list">
                     ${openTasks
                       .slice(0, 5)
-                      .map((t) => {
-                        const canEdit = Store.canEditItem(user, t);
+                      .map((item) => {
+                        const editable = Store.canEditItem(user, item);
                         return `
                           <div class="task-row">
                             <div class="task-row-left">
-                              <input type="checkbox" class="task-check" data-dash-toggle="${escapeHtml(t.id)}" ${canEdit ? "" : "disabled"} />
+                              <input type="checkbox" class="task-check" data-dash-toggle="${escapeHtml(item.id)}" ${editable ? "" : "disabled"} />
                               <div>
-                                <div class="task-title">${escapeHtml(t.title)}</div>
+                                <div class="task-title">${escapeHtml(item.title)}</div>
                                 <div class="task-meta">
-                                  <span class="badge ${priorityBadge(t.priority)}">${escapeHtml(t.priority)}</span>
-                                  <span>${t.dueDate ? "Due " + escapeHtml(formatDateShort(t.dueDate)) : "No due date"}</span>
-                                  ${t.scope === "shared" ? `<span class="badge badge-info">Shared</span>` : ""}
+                                  <span class="badge ${priorityBadge(item.priority)}">${escapeHtml(item.priority)}</span>
+                                  <span>${item.dueDate ? escapeHtml(formatDateShort(item.dueDate)) : "—"}</span>
+                                  <span>💬 ${(item.comments || []).length}</span>
                                 </div>
                               </div>
                             </div>
+                            <button type="button" class="btn btn-xs" data-dash-task="${escapeHtml(item.id)}">${escapeHtml(t("open_details"))}</button>
                           </div>
                         `;
                       })
@@ -151,25 +167,23 @@
         <div style="display:flex; flex-direction:column; gap:16px;">
           <div class="card">
             <div class="card-header">
-              <h3 class="card-title">Upcoming Schedule</h3>
-              <button type="button" class="btn btn-xs btn-ghost" data-dash-nav="calendar">Calendar</button>
+              <h3 class="card-title">${escapeHtml(t("recent_activity"))}</h3>
+              <button type="button" class="btn btn-xs btn-ghost" data-dash-nav="activity">${escapeHtml(t("nav_activity"))}</button>
             </div>
             ${
-              visibleEvents.length === 0
-                ? `<div class="empty-state">No upcoming events scheduled.</div>`
+              (state.activityFeed || []).length === 0
+                ? `<div class="empty-state">No recent activity.</div>`
                 : `<div style="display:flex; flex-direction:column; gap:8px;">
-                    ${visibleEvents
+                    ${state.activityFeed
                       .slice(0, 5)
                       .map(
-                        (ev) => `
-                        <div style="display:flex; align-items:center; justify-content:space-between; padding:9px 11px; border:1px solid var(--border); border-radius:var(--radius-sm);">
+                        (a) => `
+                        <div style="display:flex; justify-content:space-between; gap:8px; font-size:12.5px; padding:7px 9px; border:1px solid var(--border); border-radius:var(--radius-sm);">
                           <div>
-                            <div style="font-weight:600; font-size:13px;">${escapeHtml(ev.title)}</div>
-                            <div class="text-muted" style="font-size:12px;">
-                              ${escapeHtml(formatDateShort(ev.date))} · ${escapeHtml(ev.startTime || "All day")}${ev.endTime ? " – " + escapeHtml(ev.endTime) : ""}
-                            </div>
+                            <strong>${escapeHtml(a.actorName)}</strong> · <span class="badge badge-subtle">${escapeHtml(a.action)}</span>
+                            <div class="text-muted">${escapeHtml(a.targetLabel)}${a.details ? " — " + escapeHtml(a.details) : ""}</div>
                           </div>
-                          <span class="badge badge-accent">${escapeHtml(ev.category)}</span>
+                          <span class="text-muted" style="font-size:11px; white-space:nowrap;">${escapeHtml(formatRelativeTime(a.createdAt))}</span>
                         </div>
                       `
                       )
@@ -180,27 +194,24 @@
 
           <div class="card">
             <div class="card-header">
-              <h3 class="card-title">Pinned Notes</h3>
-              <button type="button" class="btn btn-xs btn-ghost" data-dash-nav="notes">Open Notes</button>
+              <h3 class="card-title">${escapeHtml(t("upcoming_schedule"))}</h3>
+              <button type="button" class="btn btn-xs btn-ghost" data-dash-nav="calendar">${escapeHtml(t("nav_calendar"))}</button>
             </div>
             ${
-              visibleNotes.length === 0
-                ? `<div class="empty-state">No notes yet.</div>`
+              visibleEvents.length === 0
+                ? `<div class="empty-state">No upcoming events.</div>`
                 : `<div style="display:flex; flex-direction:column; gap:8px;">
-                    ${visibleNotes
-                      .slice()
-                      .sort((a, b) => Number(b.pinned) - Number(a.pinned))
+                    ${visibleEvents
                       .slice(0, 4)
                       .map(
-                        (n) => `
-                        <button type="button" class="note-list-item" data-dash-note="${escapeHtml(n.id)}" style="border:1px solid var(--border);">
-                          <div class="note-list-title">
-                            <span>${n.pinned ? "📌 " : ""}${escapeHtml(n.title)}</span>
-                            <span class="badge badge-subtle">${escapeHtml(n.folder)}</span>
+                        (ev) => `
+                        <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm);">
+                          <div>
+                            <div style="font-weight:600; font-size:13px;">${escapeHtml(ev.title)}</div>
+                            <div class="text-muted" style="font-size:12px;">${escapeHtml(formatDateShort(ev.date))} · ${escapeHtml(ev.startTime || "All day")}</div>
                           </div>
-                          <div class="note-list-excerpt">${escapeHtml(n.content.replace(/[#*`>-]/g, "").slice(0, 80))}</div>
-                          <div class="text-muted" style="font-size:11px; margin-top:4px;">Updated ${escapeHtml(formatRelativeTime(n.updatedAt))}</div>
-                        </button>
+                          <span class="badge badge-accent">${escapeHtml(ev.category)}</span>
+                        </div>
                       `
                       )
                       .join("")}
@@ -212,94 +223,125 @@
     `;
 
     container.querySelectorAll("[data-dash-nav]").forEach((el) => {
-      el.addEventListener("click", () => ctx.navigate(el.getAttribute("data-dash-nav")));
+      el.onclick = () => ctx.navigate(el.getAttribute("data-dash-nav"));
     });
 
-    container.querySelectorAll("[data-dash-note]").forEach((el) => {
-      el.addEventListener("click", () => {
-        Deskora.Views.Notes.selectNote(el.getAttribute("data-dash-note"));
-        ctx.navigate("notes");
-      });
+    container.querySelectorAll("[data-dash-task]").forEach((btn) => {
+      btn.onclick = () => {
+        const tid = btn.getAttribute("data-dash-task");
+        ctx.navigate("tasks");
+        Deskora.Views.Tasks.openTaskDetailsModal(tid, ctx);
+      };
     });
 
     container.querySelectorAll("[data-dash-toggle]").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        const id = cb.getAttribute("data-dash-toggle");
-        const task = state.tasks.find((t) => t.id === id);
-        if (!task || !Store.canEditItem(user, task)) return;
-        task.status = cb.checked ? "done" : "todo";
-        task.updatedAt = new Date().toISOString();
-        Store.saveState();
-        Store.showToast(`Marked "${task.title}" as ${task.status}`, "success");
-        ctx.rerender();
-      });
+      cb.onchange = async () => {
+        const tid = cb.getAttribute("data-dash-toggle");
+        try {
+          await Deskora.Views.Tasks.persistTaskUpdate(tid, { status: cb.checked ? "done" : "todo" });
+          ctx.rerender();
+        } catch (err) {
+          Store.showToast(err.message, "danger");
+        }
+      };
     });
 
-    const qcForm = document.getElementById("dash-quick-capture");
+    const qcForm = container.querySelector("#dash-quick-capture");
     if (qcForm) {
-      qcForm.addEventListener("submit", (e) => {
+      qcForm.onsubmit = async (e) => {
         e.preventDefault();
-        const type = document.getElementById("qc-type").value;
-        const sel = document.getElementById("qc-priority").value;
-        const title = document.getElementById("qc-title").value.trim();
+        const type = container.querySelector("#qc-type").value;
+        const sel = container.querySelector("#qc-priority").value;
+        const title = container.querySelector("#qc-title").value.trim();
         if (!title) return;
-        const now = new Date().toISOString();
-
-        if (type === "task") {
-          state.tasks.unshift({
-            id: Store.uid("tsk"),
-            title,
-            description: "",
-            status: "todo",
-            priority: sel,
-            dueDate: today,
-            tags: ["quick"],
-            scope: "personal",
-            ownerId: user.id,
-            assigneeId: user.id,
-            createdAt: now,
-            updatedAt: now,
-          });
-          Store.logAudit("TASK_CREATED", title);
-          Store.showToast("Task added to Today's list", "success");
-        } else {
-          const folderMap = { medium: "Personal", high: "Work", urgent: "Ideas", low: "Personal" };
-          const noteId = Store.uid("nte");
-          state.notes.unshift({
-            id: noteId,
-            title,
-            folder: folderMap[sel] || "Personal",
-            pinned: false,
-            scope: "personal",
-            ownerId: user.id,
-            tags: ["quick-note"],
-            content: `# ${title}\n\nCaptured on ${today}.`,
-            createdAt: now,
-            updatedAt: now,
-          });
-          Store.logAudit("NOTE_CREATED", title);
-          Store.showToast("Quick note saved", "success");
+        try {
+          if (type === "task") {
+            if (Store.isBackendMode()) {
+              await Store.api("POST", "/api/tasks", {
+                title,
+                priority: sel,
+                dueDate: today,
+                scope: "shared",
+                assigneeId: user.id,
+                tags: ["quick"],
+              });
+              await Store.syncWorkspace();
+            } else {
+              const local = Store.ensureLocalFallback();
+              local.tasks.unshift({
+                id: Store.uid("tsk"),
+                title,
+                description: "",
+                status: "todo",
+                priority: sel,
+                dueDate: today,
+                tags: ["quick"],
+                scope: "shared",
+                ownerId: user.id,
+                assigneeId: user.id,
+                comments: [],
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              });
+              Store.saveLocalFallback(local);
+              await Store.syncWorkspace();
+            }
+            Store.showToast("Task added", "success");
+          } else {
+            const folderMap = { medium: "Personal", high: "Work", urgent: "Ideas" };
+            if (Store.isBackendMode()) {
+              await Store.api("POST", "/api/notes", {
+                title,
+                folder: folderMap[sel] || "Personal",
+                scope: "shared",
+                content: `# ${title}\n\nCaptured on ${today}.`,
+              });
+              await Store.syncWorkspace();
+            } else {
+              const local = Store.ensureLocalFallback();
+              local.notes.unshift({
+                id: Store.uid("nte"),
+                title,
+                folder: folderMap[sel] || "Personal",
+                pinned: false,
+                scope: "shared",
+                ownerId: user.id,
+                tags: [],
+                content: `# ${title}\n\nCaptured on ${today}.`,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              });
+              Store.saveLocalFallback(local);
+              await Store.syncWorkspace();
+            }
+            Store.showToast("Note saved", "success");
+          }
+          ctx.rerender();
+        } catch (err) {
+          Store.showToast(err.message, "danger");
         }
-        Store.saveState();
-        ctx.rerender();
-      });
+      };
     }
-  }
-
-  function priorityBadge(p) {
-    if (p === "urgent") return "badge-danger";
-    if (p === "high") return "badge-warning";
-    if (p === "medium") return "badge-accent";
-    return "badge-subtle";
   }
 
   Deskora.Views = Deskora.Views || {};
   Deskora.Views.Dashboard = {
-    title: "Dashboard",
-    subtitle: "Command center & daily overview",
+    get title() {
+      return Deskora.I18n.t("nav_dashboard");
+    },
+    get subtitle() {
+      return Deskora.I18n.t("dash_subtitle");
+    },
     render,
-    getTopbarActions: (ctx) => [
-      { label: "+ New Task", variant: "btn-primary", onClick: () => Deskora.Views.Tasks.openTaskModal(null, ctx) },
-    ],
+    getTopbarActions: (ctx) =>
+      Deskora.Store.canWrite(Deskora.Auth.getCurrentUser())
+        ? [
+            {
+              label: Deskora.I18n.t("new_task"),
+              variant: "btn-primary",
+              onClick: () => Deskora.Views.Tasks.openTaskModal(null, ctx),
+            },
+          ]
+        : [],
   };
 })(window);

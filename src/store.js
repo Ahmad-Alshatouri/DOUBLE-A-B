@@ -1,31 +1,54 @@
 /* ==========================================================================
-   Deskora v0 — LocalStorage State Store, Seed Data & Shared Utilities
+   Deskora v1 — Shared API Client, Local Fallback Store & RBAC Helpers
    ========================================================================== */
 
 (function (global) {
   "use strict";
 
   const Deskora = (global.Deskora = global.Deskora || {});
-  const STORAGE_KEY = "deskora_v0_state";
-  const SCHEMA_VERSION = 1;
+  const TOKEN_KEY = "deskora_v1_token";
+  const LOCAL_KEY = "deskora_v1_fallback_state";
+  const PREFS_KEY = "deskora_v1_prefs";
 
-  // Deterministic lightweight hash for local v0 demo credentials (works offline & file://)
-  function hashPassword(raw) {
-    const input = "deskora_v0_salt::" + String(raw || "");
-    let h1 = 0x811c9dc5;
-    let h2 = 0x01000193;
-    for (let i = 0; i < input.length; i++) {
-      const c = input.charCodeAt(i);
-      h1 ^= c;
-      h1 = Math.imul(h1, 0x01000193);
-      h2 ^= c + i;
-      h2 = Math.imul(h2, 0x85ebca6b);
-    }
-    return (
-      (h1 >>> 0).toString(16).padStart(8, "0") +
-      (h2 >>> 0).toString(16).padStart(8, "0")
-    );
+  let backendAvailable = false;
+  let currentUser = null;
+
+  let state = {
+    schemaVersion: 2,
+    theme: "light",
+    lang: "en",
+    users: [],
+    tasks: [],
+    notes: [],
+    events: [],
+    files: [],
+    timerSessions: [],
+    notifications: [],
+    activityFeed: [],
+  };
+
+  // Load saved guest preferences (theme/lang) before login
+  function loadLocalPrefs() {
+    try {
+      const raw = global.localStorage.getItem(PREFS_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p.theme === "dark" || p.theme === "light") state.theme = p.theme;
+        if (p.lang === "tr" || p.lang === "en") state.lang = p.lang;
+      }
+    } catch (e) {}
   }
+
+  function saveLocalPrefs() {
+    try {
+      global.localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({ theme: state.theme, lang: state.lang })
+      );
+    } catch (e) {}
+  }
+
+  loadLocalPrefs();
 
   function uid(prefix) {
     return (
@@ -60,23 +83,26 @@
   }
 
   function formatDateShort(iso) {
-    if (!iso) return "No date";
+    if (!iso) return "—";
     const parts = iso.split("-");
     if (parts.length !== 3) return iso;
     const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return d.toLocaleDateString(Deskora.I18n ? Deskora.I18n.getLang() : undefined, {
+      month: "short",
+      day: "numeric",
+    });
   }
 
   function formatRelativeTime(isoTimestamp) {
     if (!isoTimestamp) return "";
     const diffMs = Date.now() - new Date(isoTimestamp).getTime();
     const mins = Math.floor(diffMs / 60000);
-    if (mins < 1) return "just now";
-    if (mins < 60) return `${mins}m ago`;
+    if (mins < 1) return Deskora.I18n && Deskora.I18n.getLang() === "tr" ? "az önce" : "just now";
+    if (mins < 60) return `${mins}m`;
     const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
+    if (hrs < 24) return `${hrs}h`;
     const days = Math.floor(hrs / 24);
-    return `${days}d ago`;
+    return `${days}d`;
   }
 
   function formatBytes(bytes) {
@@ -86,409 +112,200 @@
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 
-  function createSeedState() {
-    const now = new Date().toISOString();
-    const today = addDaysISO(0);
-    const tomorrow = addDaysISO(1);
-    const plus3 = addDaysISO(3);
-    const minus1 = addDaysISO(-1);
-
-    const adminId = "usr_admin_alex";
-    const staffId = "usr_staff_sam";
-    const userId = "usr_user_jamie";
-
-    return {
-      schemaVersion: SCHEMA_VERSION,
-      theme: "light",
-      session: null,
-      users: [
-        {
-          id: adminId,
-          name: "Alex Rivera",
-          email: "alex@deskora.app",
-          passwordHash: hashPassword("admin123"),
-          role: "admin",
-          title: "Workspace Admin",
-          active: true,
-          createdAt: now,
-        },
-        {
-          id: staffId,
-          name: "Sam Chen",
-          email: "sam@deskora.app",
-          passwordHash: hashPassword("staff123"),
-          role: "staff",
-          title: "Operations Staff",
-          active: true,
-          createdAt: now,
-        },
-        {
-          id: userId,
-          name: "Jamie Park",
-          email: "jamie@deskora.app",
-          passwordHash: hashPassword("user123"),
-          role: "user",
-          title: "Workspace Member",
-          active: true,
-          createdAt: now,
-        },
-      ],
-      tasks: [
-        {
-          id: "tsk_1",
-          title: "Review Q4 personal productivity goals",
-          description: "Audit top weekly milestones and trim low-priority backlog items.",
-          status: "in_progress",
-          priority: "high",
-          dueDate: today,
-          tags: ["planning", "focus"],
-          scope: "personal",
-          ownerId: adminId,
-          assigneeId: adminId,
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          id: "tsk_2",
-          title: "Publish Deskora v0 onboarding checklist",
-          description: "Shared operational guide for staff and members using the hub.",
-          status: "todo",
-          priority: "medium",
-          dueDate: tomorrow,
-          tags: ["team", "docs"],
-          scope: "shared",
-          ownerId: staffId,
-          assigneeId: userId,
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          id: "tsk_3",
-          title: "Complete 2 deep work focus blocks",
-          description: "Use the built-in 25m Pomodoro timer and link sessions.",
-          status: "todo",
-          priority: "urgent",
-          dueDate: today,
-          tags: ["deep-work"],
-          scope: "personal",
-          ownerId: userId,
-          assigneeId: userId,
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          id: "tsk_4",
-          title: "Archive completed sprint notes",
-          description: "Move finished project specs into the Notes archive folder.",
-          status: "done",
-          priority: "low",
-          dueDate: minus1,
-          tags: ["cleanup"],
-          scope: "shared",
-          ownerId: staffId,
-          assigneeId: staffId,
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          id: "tsk_5",
-          title: "Prepare Friday demo deck assets",
-          description: "Store reference snippets and export markdown summary to File Vault.",
-          status: "in_progress",
-          priority: "high",
-          dueDate: plus3,
-          tags: ["demo", "files"],
-          scope: "shared",
-          ownerId: adminId,
-          assigneeId: staffId,
-          createdAt: now,
-          updatedAt: now,
-        },
-      ],
-      notes: [
-        {
-          id: "nte_1",
-          title: "Welcome to Deskora v0",
-          folder: "Shared",
-          pinned: true,
-          scope: "shared",
-          ownerId: adminId,
-          tags: ["guide", "v0"],
-          content:
-            "# Welcome to Deskora v0\n\nDeskora is your **zero-server personal desktop productivity hub**.\n\n## Included Modules\n- **Dashboard**: Live summary of tasks, focus time, schedule, and quick capture\n- **Tasks**: List & Kanban workflow with priorities and due dates\n- **Notes**: Markdown editor with split live preview & `.md` export\n- **Focus Timer**: Pomodoro & Deep Work ring with session history\n- **Calendar**: Monthly planner synced with task due dates\n- **File Vault**: Local file cabinet with drag-and-drop & preview\n\n> Tip: Press `Ctrl + K` anywhere to open the Command Palette.\n",
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          id: "nte_2",
-          title: "Weekly Focus & Energy Log",
-          folder: "Personal",
-          pinned: false,
-          scope: "personal",
-          ownerId: adminId,
-          tags: ["journal"],
-          content:
-            "## Morning Intentions\n- [x] Clear inbox before 10:00\n- [ ] Finish two uninterrupted 25m sprints\n- [ ] Review tomorrow's calendar blocks\n\n```text\nKey principle: protect the first 90 minutes of the day for high-leverage work.\n```",
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          id: "nte_3",
-          title: "Staff Operations Playbook",
-          folder: "Work",
-          pinned: true,
-          scope: "shared",
-          ownerId: staffId,
-          tags: ["ops", "sop"],
-          content:
-            "## Shared SOP\n1. Tag shared tasks with `#team`.\n2. Upload templates to the **Shared Resources** folder in File Vault.\n3. Keep weekly review events on the shared calendar.",
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          id: "nte_4",
-          title: "Reading & Ideas Scratchpad",
-          folder: "Ideas",
-          pinned: false,
-          scope: "personal",
-          ownerId: userId,
-          tags: ["ideas"],
-          content:
-            "### Quick Ideas\n- Keyboard-first capture flow\n- Weekly retrospective template\n- Export workspace JSON every Friday",
-          createdAt: now,
-          updatedAt: now,
-        },
-      ],
-      events: [
-        {
-          id: "evt_1",
-          title: "Morning Deep Work Block",
-          date: today,
-          startTime: "09:30",
-          endTime: "11:00",
-          category: "focus",
-          notes: "No notifications — work on top priority task.",
-          scope: "personal",
-          ownerId: adminId,
-          createdAt: now,
-        },
-        {
-          id: "evt_2",
-          title: "Workspace Sync & Triage",
-          date: today,
-          startTime: "14:00",
-          endTime: "14:45",
-          category: "meeting",
-          notes: "Review shared tasks and upcoming deadlines.",
-          scope: "shared",
-          ownerId: staffId,
-          createdAt: now,
-        },
-        {
-          id: "evt_3",
-          title: "Deskora v0 Milestone Check",
-          date: plus3,
-          startTime: "16:00",
-          endTime: "17:00",
-          category: "deadline",
-          notes: "Verify exported backups and task completion.",
-          scope: "shared",
-          ownerId: adminId,
-          createdAt: now,
-        },
-      ],
-      files: [
-        {
-          id: "fil_1",
-          name: "deskora-shortcuts.txt",
-          folder: "Shared Resources",
-          mimeType: "text/plain",
-          size: 214,
-          isDataUrl: false,
-          content:
-            "Deskora Keyboard Shortcuts\n==========================\nCtrl+K : Open Command Palette\nEsc    : Close active modal / palette\n\nRoles:\n- Admin : Full workspace & user role management\n- Staff : Team & shared content management\n- User  : Personal productivity workspace",
-          tags: ["shortcuts", "help"],
-          scope: "shared",
-          ownerId: adminId,
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          id: "fil_2",
-          name: "weekly-template.md",
-          folder: "Documents",
-          mimeType: "text/markdown",
-          size: 168,
-          isDataUrl: false,
-          content:
-            "# Weekly Review Template\n\n## Wins\n- \n\n## Carry Over\n- \n\n## Next Week Top 3\n1. \n2. \n3. \n",
-          tags: ["template"],
-          scope: "shared",
-          ownerId: staffId,
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          id: "fil_3",
-          name: "scratch-config.json",
-          folder: "Code & Snippets",
-          mimeType: "application/json",
-          size: 129,
-          isDataUrl: false,
-          content: JSON.stringify(
-            {
-              app: "Deskora",
-              version: "0.1.0",
-              pomodoroMinutes: 25,
-              shortBreakMinutes: 5,
-            },
-            null,
-            2
-          ),
-          tags: ["config"],
-          scope: "personal",
-          ownerId: userId,
-          createdAt: now,
-          updatedAt: now,
-        },
-      ],
-      timerSessions: [
-        {
-          id: "tmr_1",
-          userId: adminId,
-          mode: "Pomodoro",
-          minutes: 25,
-          taskId: "tsk_1",
-          completedAt: now,
-        },
-        {
-          id: "tmr_2",
-          userId: userId,
-          mode: "Pomodoro",
-          minutes: 25,
-          taskId: "tsk_3",
-          completedAt: now,
-        },
-      ],
-      auditLog: [
-        {
-          id: "aud_1",
-          actorId: adminId,
-          actorName: "Alex Rivera",
-          actorRole: "admin",
-          action: "WORKSPACE_INITIALIZED",
-          target: "Deskora v0 Seed Workspace",
-          timestamp: now,
-        },
-      ],
-    };
-  }
-
-  let state = loadState();
-
-  function loadState() {
+  function getToken() {
     try {
-      const raw = global.localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        const seeded = createSeedState();
-        global.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
-        return seeded;
-      }
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.users)) {
-        const seeded = createSeedState();
-        global.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
-        return seeded;
-      }
-      return parsed;
-    } catch (err) {
-      console.warn("Deskora: localStorage unavailable, using in-memory seed.", err);
-      return createSeedState();
+      return global.localStorage.getItem(TOKEN_KEY) || "";
+    } catch (e) {
+      return "";
     }
   }
 
-  function saveState() {
+  function setToken(token) {
     try {
-      global.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      return true;
-    } catch (err) {
-      showToast("Storage quota exceeded! Remove large files or export a backup.", "danger");
+      if (token) global.localStorage.setItem(TOKEN_KEY, token);
+      else global.localStorage.removeItem(TOKEN_KEY);
+    } catch (e) {}
+  }
+
+  async function detectBackend() {
+    if (global.location.protocol === "file:") {
+      backendAvailable = false;
       return false;
     }
+    try {
+      const res = await fetch("/api/health", { cache: "no-store" });
+      backendAvailable = res.ok;
+    } catch (e) {
+      backendAvailable = false;
+    }
+    return backendAvailable;
+  }
+
+  async function api(method, path, body) {
+    const headers = { "Content-Type": "application/json" };
+    const token = getToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    const res = await fetch(path, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: "no-store",
+    });
+
+    const text = await res.text();
+    let data = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch (e) {
+      data = { error: text };
+    }
+
+    if (!res.ok) {
+      const err = new Error(data.error || `Request failed (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  // Fallback local seed if opened offline over file://
+  function hashLocal(raw) {
+    const input = "deskora_v1::" + String(raw || "");
+    let h = 0x811c9dc5;
+    for (let i = 0; i < input.length; i++) {
+      h ^= input.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, "0");
+  }
+
+  function ensureLocalFallback() {
+    try {
+      const raw = global.localStorage.getItem(LOCAL_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.users)) return parsed;
+      }
+    } catch (e) {}
+
+    const now = new Date().toISOString();
+    const today = addDaysISO(0);
+    const seeded = {
+      schemaVersion: 2,
+      users: [
+        { id: "usr_admin_alex", name: "Alex Rivera", username: "alex", email: "alex@deskora.app", passwordHash: hashLocal("admin123"), role: "admin", title: "Workspace Admin", active: true, theme: "light", lang: "en", createdAt: now },
+        { id: "usr_member_sam", name: "Sam Chen", username: "sam", email: "sam@deskora.app", passwordHash: hashLocal("member123"), role: "member", title: "Product Member", active: true, theme: "light", lang: "en", createdAt: now },
+        { id: "usr_viewer_jamie", name: "Jamie Park", username: "jamie", email: "jamie@deskora.app", passwordHash: hashLocal("viewer123"), role: "viewer", title: "Stakeholder Viewer", active: true, theme: "light", lang: "en", createdAt: now },
+      ],
+      tasks: [
+        { id: "tsk_1", title: "Shared v1 Workspace Kickoff", description: "Assign tasks and test @mentions.", status: "in_progress", priority: "high", dueDate: today, tags: ["v1"], scope: "shared", ownerId: "usr_admin_alex", assigneeId: "usr_member_sam", comments: [{ id: "cmt_1", taskId: "tsk_1", authorId: "usr_admin_alex", body: "Welcome @sam and @jamie!", mentions: ["usr_member_sam", "usr_viewer_jamie"], createdAt: now }], createdAt: now, updatedAt: now },
+      ],
+      notes: [
+        { id: "nte_1", title: "Deskora v1 Guide", content: "# Deskora v1\n\nOffline fallback mode active.", folder: "Shared", tags: ["guide"], pinned: true, scope: "shared", ownerId: "usr_admin_alex", createdAt: now, updatedAt: now },
+      ],
+      events: [
+        { id: "evt_1", title: "Team Sync", date: today, startTime: "10:00", endTime: "10:45", category: "meeting", notes: "", scope: "shared", ownerId: "usr_admin_alex", createdAt: now },
+      ],
+      files: [],
+      timerSessions: [],
+      notifications: [],
+      activityFeed: [],
+    };
+    try {
+      global.localStorage.setItem(LOCAL_KEY, JSON.stringify(seeded));
+    } catch (e) {}
+    return seeded;
+  }
+
+  function saveLocalFallback(data) {
+    try {
+      global.localStorage.setItem(LOCAL_KEY, JSON.stringify(data));
+    } catch (e) {}
+  }
+
+  async function syncWorkspace() {
+    if (backendAvailable) {
+      const payload = await api("GET", "/api/workspace");
+      state.users = payload.users || [];
+      state.tasks = payload.tasks || [];
+      state.notes = payload.notes || [];
+      state.events = payload.events || [];
+      state.files = payload.files || [];
+      state.timerSessions = payload.timerSessions || [];
+      state.notifications = payload.notifications || [];
+      state.activityFeed = payload.activityFeed || [];
+    } else {
+      const local = ensureLocalFallback();
+      state.users = local.users || [];
+      state.tasks = local.tasks || [];
+      state.notes = local.notes || [];
+      state.events = local.events || [];
+      state.files = local.files || [];
+      state.timerSessions = local.timerSessions || [];
+      state.notifications = (local.notifications || []).filter((n) => currentUser && n.userId === currentUser.id);
+      state.activityFeed = local.activityFeed || [];
+    }
+    return state;
   }
 
   function getState() {
     return state;
   }
 
-  function replaceState(nextState) {
-    state = nextState;
-    saveState();
+  function getCurrentUser() {
+    return currentUser;
   }
 
-  function resetToDemoData() {
-    const activeUser = Deskora.Auth ? Deskora.Auth.getCurrentUser() : null;
-    state = createSeedState();
-    if (activeUser) {
-      const match = state.users.find((u) => u.email === activeUser.email) || state.users[0];
-      state.session = { userId: match.id, signedInAt: new Date().toISOString() };
+  function setCurrentUser(user) {
+    currentUser = user;
+    if (user) {
+      state.theme = user.theme || state.theme;
+      state.lang = user.lang || state.lang;
+      if (Deskora.I18n) Deskora.I18n.setLang(state.lang);
+      saveLocalPrefs();
     }
-    saveState();
   }
 
-  function logAudit(action, target) {
-    const user = Deskora.Auth ? Deskora.Auth.getCurrentUser() : null;
-    state.auditLog.unshift({
-      id: uid("aud"),
-      actorId: user ? user.id : "system",
-      actorName: user ? user.name : "System",
-      actorRole: user ? user.role : "system",
-      action,
-      target: target || "",
-      timestamp: new Date().toISOString(),
-    });
-    if (state.auditLog.length > 150) {
-      state.auditLog.length = 150;
-    }
-    saveState();
+  // RBAC permissions matrix for Admin, Member, Viewer
+  function isViewer(user) {
+    return !user || user.role === "viewer";
   }
 
-  // Visibility & RBAC helpers
+  function isAdmin(user) {
+    return Boolean(user && user.role === "admin");
+  }
+
+  function canWrite(user) {
+    return Boolean(user && (user.role === "admin" || user.role === "member"));
+  }
+
+  function canComment(user) {
+    return canWrite(user);
+  }
+
   function canSeeItem(user, item) {
     if (!user || !item) return false;
-    if (user.role === "admin") {
-      return item.ownerId === user.id || item.scope === "shared" || item.assigneeId === user.id;
-    }
-    if (user.role === "staff") {
-      return item.ownerId === user.id || item.scope === "shared" || item.assigneeId === user.id;
-    }
-    return item.ownerId === user.id || item.scope === "shared" || item.assigneeId === user.id;
-  }
-
-  function canEditItem(user, item) {
-    if (!user || !item) return false;
-    if (user.role === "admin") return true;
-    if (user.role === "staff") {
-      return item.ownerId === user.id || item.scope === "shared" || item.assigneeId === user.id;
-    }
-    // Regular user can edit their own items, or tasks assigned directly to them
+    if (item.scope === "shared") return true;
     return item.ownerId === user.id || item.assigneeId === user.id;
   }
 
-  function canDeleteItem(user, item) {
-    if (!user || !item) return false;
+  function canEditItem(user, item) {
+    if (!user || !item || user.role === "viewer") return false;
     if (user.role === "admin") return true;
-    if (user.role === "staff") {
-      return item.ownerId === user.id || item.scope === "shared";
-    }
+    return item.ownerId === user.id || item.scope === "shared" || item.assigneeId === user.id;
+  }
+
+  function canDeleteItem(user, item) {
+    if (!user || !item || user.role === "viewer") return false;
+    if (user.role === "admin") return true;
     return item.ownerId === user.id;
   }
 
   function canCreateShared(user) {
-    return Boolean(user && (user.role === "admin" || user.role === "staff"));
+    return canWrite(user);
   }
 
-  // Toast & Modal helpers
   function showToast(message, variant) {
     const container = document.getElementById("toast-container");
     if (!container) return;
@@ -522,8 +339,6 @@
   }
 
   Deskora.Store = {
-    STORAGE_KEY,
-    hashPassword,
     uid,
     escapeHtml,
     toISODate,
@@ -531,11 +346,24 @@
     formatDateShort,
     formatRelativeTime,
     formatBytes,
+    detectBackend,
+    isBackendMode: () => backendAvailable,
+    api,
+    getToken,
+    setToken,
+    syncWorkspace,
     getState,
-    saveState,
-    replaceState,
-    resetToDemoData,
-    logAudit,
+    getCurrentUser,
+    setCurrentUser,
+    loadLocalPrefs,
+    saveLocalPrefs,
+    ensureLocalFallback,
+    saveLocalFallback,
+    hashLocal,
+    isViewer,
+    isAdmin,
+    canWrite,
+    canComment,
     canSeeItem,
     canEditItem,
     canDeleteItem,
