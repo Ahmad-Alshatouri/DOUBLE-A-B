@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Deskora — Personal Desktop Productivity Hub (v0)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Auth Gate Screen -->
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-shell">
+      <div class="auth-brand-panel">
+        <div class="brand-lockup">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+              <path d="M14 17.5h7M17.5 14v7"></path>
+            </svg>
+          </div>
+          <div>
+            <h1>Deskora</h1>
+            <span class="version-pill">v0.1 · Local Workspace</span>
+          </div>
+        </div>
+        <p class="auth-tagline">
+          Your unified personal desktop productivity hub — notes, tasks, focus timer, calendar, and local file vault with role-based access control.
+        </p>
+        <ul class="auth-highlights">
+          <li><strong>Zero-Server Persistence:</strong> All data saved locally in your browser's <code>localStorage</code> with JSON backup export/import.</li>
+          <li><strong>5 Integrated Modules:</strong> Dashboard, Tasks (List &amp; Kanban), Markdown Notes, Pomodoro Timer, Calendar, and File Vault.</li>
+          <li><strong>Role-Based Workspace:</strong> Sign in as <em>Admin</em>, <em>Staff</em>, or <em>User</em> to explore role permissions.</li>
+        </ul>
+        <div class="demo-accounts-box">
+          <div class="demo-accounts-title">Quick Demo Sign-In</div>
+          <div class="demo-account-pills" id="demo-account-pills"></div>
+        </div>
+      </div>
+
+      <div class="auth-form-panel">
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab active" data-auth-tab="signin" role="tab" aria-selected="true">Sign In</button>
+          <button type="button" class="auth-tab" data-auth-tab="signup" role="tab" aria-selected="false">Create Account</button>
+        </div>
+
+        <form id="signin-form" class="auth-form" autocomplete="on">
+          <div class="form-group">
+            <label for="signin-email">Email</label>
+            <input id="signin-email" type="email" required placeholder="alex@deskora.app" />
+          </div>
+          <div class="form-group">
+            <label for="signin-password">Password</label>
+            <input id="signin-password" type="password" required placeholder="Enter your password" />
+          </div>
+          <div id="signin-error" class="form-error hidden"></div>
+          <button type="submit" class="btn btn-primary btn-block">Sign In to Deskora</button>
+        </form>
+
+        <form id="signup-form" class="auth-form hidden" autocomplete="off">
+          <div class="form-group">
+            <label for="signup-name">Full Name</label>
+            <input id="signup-name" type="text" required placeholder="Jordan Taylor" />
+          </div>
+          <div class="form-group">
+            <label for="signup-email">Email</label>
+            <input id="signup-email" type="email" required placeholder="jordan@deskora.app" />
+          </div>
+          <div class="form-group">
+            <label for="signup-password">Password</label>
+            <input id="signup-password" type="password" required minlength="4" placeholder="Minimum 4 characters" />
+          </div>
+          <div class="form-group">
+            <label for="signup-role">Workspace Role (v0 Demo Selection)</label>
+            <select id="signup-role">
+              <option value="user">User — Personal Productivity</option>
+              <option value="staff">Staff — Team &amp; Shared Resources</option>
+              <option value="admin">Admin — Full System &amp; User Control</option>
+            </select>
+          </div>
+          <div id="signup-error" class="form-error hidden"></div>
+          <button type="submit" class="btn btn-primary btn-block">Create Account &amp; Enter</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Desktop App Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-header">
+        <div class="brand-mini">
+          <div class="brand-logo-sm" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+              <path d="M14 17.5h7M17.5 14v7"></path>
+            </svg>
+          </div>
+          <span class="brand-name">Deskora</span>
+          <span class="badge badge-subtle">v0</span>
+        </div>
+        <button id="sidebar-close-btn" class="icon-btn mobile-only" type="button" aria-label="Close navigation">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <button id="cmd-trigger-btn" class="cmd-trigger" type="button" title="Command Palette (Ctrl+K)">
+        <span class="cmd-trigger-left">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <span>Quick Command...</span>
+        </span>
+        <kbd>Ctrl K</kbd>
+      </button>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <!-- Mini active timer pill inside sidebar when running -->
+      <div id="sidebar-timer-widget" class="sidebar-timer-widget hidden">
+        <div class="sidebar-timer-label">
+          <span class="pulse-dot"></span>
+          <span id="sidebar-timer-mode">Focus</span>
+        </div>
+        <div class="sidebar-timer-time" id="sidebar-timer-clock">25:00</div>
+        <button type="button" class="btn btn-xs btn-ghost" data-nav="timer">Open</button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="user-card" id="sidebar-user-card"></div>
+        <div class="sidebar-footer-actions">
+          <button id="theme-toggle-btn" class="btn btn-sm btn-ghost" type="button" title="Toggle Light/Dark Theme">
+            <span id="theme-icon"></span>
+            <span id="theme-label">Dark</span>
+          </button>
+          <button id="signout-btn" class="btn btn-sm btn-ghost text-danger" type="button" title="Sign Out">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="sidebar-open-btn" class="icon-btn mobile-only" type="button" aria-label="Open navigation">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div>
+            <h2 id="view-title" class="view-title">Dashboard</h2>
+            <div id="view-subtitle" class="view-subtitle"></div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="live-clock" id="topbar-clock"></div>
+          <div id="topbar-actions" class="topbar-actions"></div>
+        </div>
+      </header>
+
+      <main id="view-container" class="view-container"></main>
+    </div>
+  </div>
+
+  <!-- Command Palette Modal -->
+  <div id="cmd-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmd-dialog">
+      <div class="cmd-input-row">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="cmd-input" type="text" placeholder="Type a command, jump to a module, or search notes/tasks..." autocomplete="off" />
+        <kbd>Esc</kbd>
+      </div>
+      <div id="cmd-results" class="cmd-results"></div>
+    </div>
+  </div>
+
+  <!-- Generic App Modal -->
+  <div id="app-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" id="app-modal-card">
+      <div class="modal-header">
+        <h3 id="app-modal-title">Modal</h3>
+        <button id="app-modal-close" class="icon-btn" type="button" aria-label="Close modal">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="app-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Core & Views (Classic scripts for zero-server file:// compatibility) -->
+  <script src="src/store.js" defer></script>
+  <script src="src/auth.js" defer></script>
+  <script src="src/views/dashboard.js" defer></script>
+  <script src="src/views/tasks.js" defer></script>
+  <script src="src/views/notes.js" defer></script>
+  <script src="src/views/timer.js" defer></script>
+  <script src="src/views/calendar.js" defer></script>
+  <script src="src/views/files.js" defer></script>
+  <script src="src/views/admin.js" defer></script>
+  <script src="src/app.js" defer></script>
+</body>
+</html>
