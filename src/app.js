@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Deskora v0 — Main Application Shell, Router & Command Palette
+   Deskora v1 — Main App Shell, Router, Notifications & Command Palette
    ========================================================================== */
 
 (function (global) {
@@ -9,41 +9,42 @@
 
   let currentViewKey = "dashboard";
   let clockInterval = null;
+  let syncInterval = null;
 
   const NAV_ITEMS = [
     {
       key: "dashboard",
-      label: "Dashboard",
-      section: "Workspace",
+      labelKey: "nav_dashboard",
+      sectionKey: "nav_sec_workspace",
       icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>`,
       count: () => null,
     },
     {
       key: "tasks",
-      label: "Tasks",
-      section: "Workspace",
+      labelKey: "nav_tasks",
+      sectionKey: "nav_sec_workspace",
       icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
       count: (user, state) =>
         state.tasks.filter((t) => Deskora.Store.canSeeItem(user, t) && t.status !== "done").length,
     },
     {
       key: "notes",
-      label: "Notes",
-      section: "Workspace",
+      labelKey: "nav_notes",
+      sectionKey: "nav_sec_workspace",
       icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
       count: (user, state) => state.notes.filter((n) => Deskora.Store.canSeeItem(user, n)).length,
     },
     {
       key: "timer",
-      label: "Focus Timer",
-      section: "Workspace",
+      labelKey: "nav_timer",
+      sectionKey: "nav_sec_workspace",
       icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/><path d="M12 2v3"/></svg>`,
       count: () => null,
     },
     {
       key: "calendar",
-      label: "Calendar",
-      section: "Workspace",
+      labelKey: "nav_calendar",
+      sectionKey: "nav_sec_workspace",
       icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`,
       count: (user, state) => {
         const today = Deskora.Store.toISODate(new Date());
@@ -52,16 +53,30 @@
     },
     {
       key: "files",
-      label: "File Vault",
-      section: "Workspace",
+      labelKey: "nav_files",
+      sectionKey: "nav_sec_workspace",
       icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,
       count: (user, state) => state.files.filter((f) => Deskora.Store.canSeeItem(user, f)).length,
     },
     {
+      key: "activity",
+      labelKey: "nav_activity",
+      sectionKey: "nav_sec_collab",
+      icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`,
+      count: (user, state) => (state.activityFeed || []).length,
+    },
+    {
+      key: "settings",
+      labelKey: "nav_settings",
+      sectionKey: "nav_sec_collab",
+      icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+      count: () => null,
+    },
+    {
       key: "admin",
-      label: "Team & Access",
-      section: "Administration",
-      roles: ["admin", "staff"],
+      labelKey: "nav_admin",
+      sectionKey: "nav_sec_admin",
+      roles: ["admin", "member"],
       icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
       count: (user, state) => state.users.length,
     },
@@ -74,6 +89,8 @@
     timer: () => Deskora.Views.Timer,
     calendar: () => Deskora.Views.Calendar,
     files: () => Deskora.Views.Files,
+    activity: () => Deskora.Views.Activity,
+    settings: () => Deskora.Views.Settings,
     admin: () => Deskora.Views.Admin,
   };
 
@@ -82,7 +99,9 @@
     document.documentElement.setAttribute("data-theme", val);
     const label = document.getElementById("theme-label");
     const icon = document.getElementById("theme-icon");
-    if (label) label.textContent = val === "dark" ? "Light" : "Dark";
+    if (label && Deskora.I18n) {
+      label.textContent = val === "dark" ? Deskora.I18n.t("theme_light") : Deskora.I18n.t("theme_dark");
+    }
     if (icon) {
       icon.innerHTML =
         val === "dark"
@@ -91,24 +110,98 @@
     }
   }
 
-  function toggleTheme() {
-    const state = Deskora.Store.getState();
-    state.theme = state.theme === "dark" ? "light" : "dark";
-    Deskora.Store.saveState();
-    applyTheme(state.theme);
+  function renderNotifications() {
+    const { Store, I18n } = Deskora;
+    const t = I18n.t;
+    const state = Store.getState();
+    const { escapeHtml, formatRelativeTime } = Store;
+    const list = state.notifications || [];
+    const unreadCount = list.filter((n) => !n.isRead).length;
+
+    const badge = document.getElementById("notif-badge");
+    const pop = document.getElementById("notif-popover");
+    if (badge) {
+      badge.textContent = String(unreadCount);
+      badge.classList.toggle("hidden", unreadCount === 0);
+    }
+    if (!pop) return;
+
+    pop.innerHTML = `
+      <div class="notif-popover-header">
+        <span>${escapeHtml(t("notifications"))} (${unreadCount} ${escapeHtml(t("unread"))})</span>
+        ${unreadCount > 0 ? `<button type="button" class="btn btn-xs btn-ghost" id="notif-mark-all">${escapeHtml(t("mark_all_read"))}</button>` : ""}
+      </div>
+      <div class="notif-list">
+        ${
+          list.length === 0
+            ? `<div class="text-muted" style="padding:20px; text-align:center; font-size:12.5px;">${escapeHtml(t("no_notifications"))}</div>`
+            : list
+                .map(
+                  (n) => `
+                  <button type="button" class="notif-item ${n.isRead ? "" : "unread"}" data-notif-id="${escapeHtml(n.id)}" data-notif-type="${escapeHtml(n.entityType)}" data-notif-entity="${escapeHtml(n.entityId)}">
+                    <div style="font-weight:600; font-size:12.5px;">${escapeHtml(n.title)}</div>
+                    <div class="text-muted" style="font-size:12px; margin-top:2px;">${escapeHtml(n.message)}</div>
+                    <div class="text-muted" style="font-size:11px; margin-top:4px;">${escapeHtml(formatRelativeTime(n.createdAt))}</div>
+                  </button>
+                `
+                )
+                .join("")
+        }
+      </div>
+    `;
+
+    const markAll = pop.querySelector("#notif-mark-all");
+    if (markAll) {
+      markAll.onclick = async (e) => {
+        e.stopPropagation();
+        if (Store.isBackendMode()) {
+          await Store.api("POST", "/api/notifications/read-all", {});
+          await Store.syncWorkspace();
+        } else {
+          state.notifications.forEach((n) => (n.isRead = true));
+        }
+        renderNotifications();
+      };
+    }
+
+    pop.querySelectorAll("[data-notif-id]").forEach((btn) => {
+      btn.onclick = async () => {
+        const nid = btn.getAttribute("data-notif-id");
+        const etype = btn.getAttribute("data-notif-type");
+        const eid = btn.getAttribute("data-notif-entity");
+        if (Store.isBackendMode()) {
+          await Store.api("POST", `/api/notifications/${encodeURIComponent(nid)}/read`, {});
+          await Store.syncWorkspace();
+        } else {
+          const item = state.notifications.find((n) => n.id === nid);
+          if (item) item.isRead = true;
+        }
+        pop.classList.add("hidden");
+        renderNotifications();
+        if (etype === "task" && eid) {
+          navigate("tasks");
+          Deskora.Views.Tasks.openTaskDetailsModal(eid, { navigate, rerender });
+        }
+      };
+    });
   }
 
   function renderSidebar(user) {
-    const state = Deskora.Store.getState();
-    const { escapeHtml } = Deskora.Store;
+    const { Store, Auth, I18n } = Deskora;
+    const t = I18n.t;
+    const state = Store.getState();
+    const { escapeHtml } = Store;
     const navEl = document.getElementById("sidebar-nav");
     const userCard = document.getElementById("sidebar-user-card");
+    const cmdText = document.getElementById("cmd-trigger-text");
+    if (cmdText) cmdText.textContent = t("cmd_placeholder");
 
     const sections = {};
     NAV_ITEMS.forEach((item) => {
       if (item.roles && !item.roles.includes(user.role)) return;
-      sections[item.section] = sections[item.section] || [];
-      sections[item.section].push(item);
+      const secName = t(item.sectionKey);
+      sections[secName] = sections[secName] || [];
+      sections[secName].push(item);
     });
 
     navEl.innerHTML = Object.keys(sections)
@@ -120,7 +213,7 @@
               <button type="button" class="nav-item ${currentViewKey === item.key ? "active" : ""}" data-nav="${item.key}">
                 <span class="nav-item-left">
                   ${item.icon}
-                  <span>${escapeHtml(item.label)}</span>
+                  <span>${escapeHtml(t(item.labelKey))}</span>
                 </span>
                 ${c !== null ? `<span class="nav-count">${c}</span>` : ""}
               </button>
@@ -138,16 +231,20 @@
       };
     });
 
-    const roleInfo = Deskora.Auth.ROLE_INFO[user.role] || Deskora.Auth.ROLE_INFO.user;
+    const roleInfo = Auth.ROLE_INFO[user.role] || Auth.ROLE_INFO.viewer;
     userCard.innerHTML = `
-      <div class="avatar">${escapeHtml(Deskora.Auth.getInitials(user.name))}</div>
+      <div class="avatar">${escapeHtml(Auth.getInitials(user.name))}</div>
       <div class="user-card-info">
         <div class="user-card-name">${escapeHtml(user.name)}</div>
         <div class="user-card-meta">
-          <span class="badge ${roleInfo.badgeClass}">${escapeHtml(roleInfo.label)}</span>
+          <span class="badge ${roleInfo.badgeClass}">${escapeHtml(Auth.getRoleLabel(user.role))}</span>
+          <span>@${escapeHtml(user.username || "")}</span>
         </div>
       </div>
     `;
+
+    const langBtn = document.getElementById("lang-toggle-btn");
+    if (langBtn) langBtn.textContent = I18n.getLang().toUpperCase();
   }
 
   function navigate(viewKey) {
@@ -163,11 +260,26 @@
       return;
     }
 
+    const { I18n, Store } = Deskora;
+    applyTheme(Store.getState().theme);
+    I18n.setLang(Store.getState().lang);
+
     const viewFactory = VIEW_MAP[currentViewKey] || VIEW_MAP.dashboard;
     const view = viewFactory();
     const ctx = { navigate, rerender };
 
     renderSidebar(user);
+    renderNotifications();
+
+    const viewerBanner = document.getElementById("viewer-banner");
+    if (viewerBanner) {
+      if (Store.isViewer(user)) {
+        viewerBanner.textContent = I18n.t("viewer_banner");
+        viewerBanner.classList.remove("hidden");
+      } else {
+        viewerBanner.classList.add("hidden");
+      }
+    }
 
     const titleEl = document.getElementById("view-title");
     const subEl = document.getElementById("view-subtitle");
@@ -193,12 +305,12 @@
     view.render(container, ctx);
   }
 
-  // Command Palette
   function openCommandPalette() {
     const user = Deskora.Auth.getCurrentUser();
     if (!user) return;
     const modal = document.getElementById("cmd-modal");
     const input = document.getElementById("cmd-input");
+    input.placeholder = Deskora.I18n.t("cmd_input_placeholder");
     modal.classList.remove("hidden");
     input.value = "";
     renderCommandResults("");
@@ -210,57 +322,65 @@
   }
 
   function renderCommandResults(query) {
+    const { Store, I18n } = Deskora;
     const user = Deskora.Auth.getCurrentUser();
-    const state = Deskora.Store.getState();
-    const { escapeHtml } = Deskora.Store;
+    const state = Store.getState();
+    const { escapeHtml } = Store;
     const q = (query || "").trim().toLowerCase();
     const ctx = { navigate, rerender };
 
     const items = [];
-
-    // Navigation commands
     NAV_ITEMS.forEach((nav) => {
       if (nav.roles && !nav.roles.includes(user.role)) return;
       items.push({
-        label: `Go to ${nav.label}`,
+        label: I18n.t(nav.labelKey),
         hint: "Module",
         run: () => navigate(nav.key),
       });
     });
 
-    // Quick creation actions
+    if (Store.canWrite(user)) {
+      items.push(
+        {
+          label: I18n.t("new_task"),
+          hint: "Action",
+          run: () => {
+            navigate("tasks");
+            Deskora.Views.Tasks.openTaskModal(null, ctx);
+          },
+        },
+        {
+          label: I18n.t("new_note"),
+          hint: "Action",
+          run: () => {
+            navigate("notes");
+            Deskora.Views.Notes.createNewNote(ctx);
+          },
+        }
+      );
+    }
+
     items.push(
       {
-        label: "Create New Task",
-        hint: "Action",
-        run: () => {
-          navigate("tasks");
-          Deskora.Views.Tasks.openTaskModal(null, ctx);
-        },
-      },
-      {
-        label: "Create New Note",
-        hint: "Action",
-        run: () => {
-          navigate("notes");
-          Deskora.Views.Notes.createNewNote(ctx);
-        },
-      },
-      {
-        label: "Create Calendar Event",
-        hint: "Action",
-        run: () => {
-          navigate("calendar");
-          Deskora.Views.Calendar.openEventModal(null, Deskora.Store.toISODate(new Date()), ctx);
-        },
-      },
-      {
         label: "Toggle Light / Dark Theme",
-        hint: "Preference",
-        run: () => toggleTheme(),
+        hint: "Settings",
+        run: () =>
+          Deskora.Views.Settings.updatePreferences(
+            { theme: state.theme === "dark" ? "light" : "dark" },
+            ctx
+          ),
       },
       {
-        label: "Sign Out",
+        label: "Switch English / Türkçe (EN / TR)",
+        hint: "Settings",
+        run: () =>
+          Deskora.Views.Settings.updatePreferences(
+            { lang: state.lang === "tr" ? "en" : "tr" },
+            ctx
+          ),
+      },
+      {
+        label: I18n.t("signout"),
         hint: "Session",
         run: () => {
           Deskora.Auth.signOut();
@@ -269,10 +389,9 @@
       }
     );
 
-    // Search tasks & notes when query present
     if (q) {
       state.tasks
-        .filter((t) => Deskora.Store.canSeeItem(user, t) && t.title.toLowerCase().includes(q))
+        .filter((t) => Store.canSeeItem(user, t) && t.title.toLowerCase().includes(q))
         .slice(0, 5)
         .forEach((t) =>
           items.push({
@@ -280,21 +399,7 @@
             hint: `Task (${t.status})`,
             run: () => {
               navigate("tasks");
-              Deskora.Views.Tasks.openTaskModal(t.id, ctx);
-            },
-          })
-        );
-
-      state.notes
-        .filter((n) => Deskora.Store.canSeeItem(user, n) && n.title.toLowerCase().includes(q))
-        .slice(0, 5)
-        .forEach((n) =>
-          items.push({
-            label: n.title,
-            hint: `Note (${n.folder})`,
-            run: () => {
-              Deskora.Views.Notes.selectNote(n.id);
-              navigate("notes");
+              Deskora.Views.Tasks.openTaskDetailsModal(t.id, ctx);
             },
           })
         );
@@ -304,7 +409,7 @@
     const resultsEl = document.getElementById("cmd-results");
 
     if (filtered.length === 0) {
-      resultsEl.innerHTML = `<div class="text-muted" style="padding:14px; text-align:center;">No matching commands or items.</div>`;
+      resultsEl.innerHTML = `<div class="text-muted" style="padding:14px; text-align:center;">No matches.</div>`;
       return;
     }
 
@@ -332,8 +437,7 @@
   function updateClock() {
     const el = document.getElementById("topbar-clock");
     if (!el) return;
-    const now = new Date();
-    el.textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    el.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
   function closeMobileSidebar() {
@@ -341,7 +445,27 @@
     if (sb) sb.classList.remove("open");
   }
 
+  function stopBackgroundSync() {
+    if (syncInterval) {
+      clearInterval(syncInterval);
+      syncInterval = null;
+    }
+  }
+
+  function startBackgroundSync() {
+    stopBackgroundSync();
+    if (!Deskora.Store.isBackendMode()) return;
+    syncInterval = setInterval(async () => {
+      if (!Deskora.Auth.getCurrentUser()) return;
+      try {
+        await Deskora.Store.syncWorkspace();
+        renderNotifications();
+      } catch (e) {}
+    }, 8000);
+  }
+
   function showAuthGate() {
+    stopBackgroundSync();
     document.getElementById("app-shell").classList.add("hidden");
     document.getElementById("auth-screen").classList.remove("hidden");
     Deskora.Auth.renderAuthScreen(() => {
@@ -353,41 +477,56 @@
   function showAppShell() {
     document.getElementById("auth-screen").classList.add("hidden");
     document.getElementById("app-shell").classList.remove("hidden");
+    startBackgroundSync();
     rerender();
   }
 
-  function init() {
-    const state = Deskora.Store.getState();
-    applyTheme(state.theme);
+  async function init() {
+    const { Store, Auth, I18n } = Deskora;
+    applyTheme(Store.getState().theme);
+    I18n.setLang(Store.getState().lang);
 
-    // Global buttons
-    document.getElementById("theme-toggle-btn").onclick = toggleTheme;
+    document.getElementById("theme-toggle-btn").onclick = () => {
+      const next = Store.getState().theme === "dark" ? "light" : "dark";
+      Deskora.Views.Settings.updatePreferences({ theme: next }, { navigate, rerender });
+    };
+
+    document.getElementById("lang-toggle-btn").onclick = () => {
+      const next = I18n.getLang() === "tr" ? "en" : "tr";
+      Deskora.Views.Settings.updatePreferences({ lang: next }, { navigate, rerender });
+    };
+
     document.getElementById("signout-btn").onclick = () => {
-      Deskora.Auth.signOut();
-      Deskora.Store.showToast("Signed out", "info");
+      Auth.signOut();
+      Store.showToast("Signed out", "info");
       showAuthGate();
     };
     document.getElementById("cmd-trigger-btn").onclick = openCommandPalette;
 
-    // Sidebar timer mini widget quick link
-    const timerWidgetBtn = document.querySelector("#sidebar-timer-widget [data-nav='timer']");
-    if (timerWidgetBtn) {
-      timerWidgetBtn.onclick = () => navigate("timer");
-    }
-
-    // Mobile sidebar controls
-    document.getElementById("sidebar-open-btn").onclick = () => {
-      document.getElementById("sidebar").classList.add("open");
+    const notifBell = document.getElementById("notif-bell-btn");
+    const notifPop = document.getElementById("notif-popover");
+    notifBell.onclick = (e) => {
+      e.stopPropagation();
+      notifPop.classList.toggle("hidden");
+      renderNotifications();
     };
+    document.addEventListener("click", (e) => {
+      if (!notifPop.contains(e.target) && !notifBell.contains(e.target)) {
+        notifPop.classList.add("hidden");
+      }
+    });
+
+    const timerWidgetBtn = document.querySelector("#sidebar-timer-widget [data-nav='timer']");
+    if (timerWidgetBtn) timerWidgetBtn.onclick = () => navigate("timer");
+
+    document.getElementById("sidebar-open-btn").onclick = () => document.getElementById("sidebar").classList.add("open");
     document.getElementById("sidebar-close-btn").onclick = closeMobileSidebar;
 
-    // Modal close handlers
-    document.getElementById("app-modal-close").onclick = Deskora.Store.closeModal;
+    document.getElementById("app-modal-close").onclick = Store.closeModal;
     document.getElementById("app-modal").onclick = (e) => {
-      if (e.target.id === "app-modal") Deskora.Store.closeModal();
+      if (e.target.id === "app-modal") Store.closeModal();
     };
 
-    // Command palette handlers
     const cmdModal = document.getElementById("cmd-modal");
     const cmdInput = document.getElementById("cmd-input");
     cmdModal.onclick = (e) => {
@@ -401,35 +540,32 @@
       }
     };
 
-    // Keyboard shortcuts
     document.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        if (cmdModal.classList.contains("hidden")) {
-          openCommandPalette();
-        } else {
-          closeCommandPalette();
-        }
+        if (cmdModal.classList.contains("hidden")) openCommandPalette();
+        else closeCommandPalette();
       } else if (e.key === "Escape") {
         closeCommandPalette();
-        Deskora.Store.closeModal();
+        Store.closeModal();
+        notifPop.classList.add("hidden");
       }
     });
 
     updateClock();
     if (!clockInterval) clockInterval = setInterval(updateClock, 15000);
 
-    if (Deskora.Auth.getCurrentUser()) {
-      showAppShell();
-    } else {
-      showAuthGate();
-    }
+    await Store.detectBackend();
+    const restored = await Auth.restoreSession();
+    if (restored) showAppShell();
+    else showAuthGate();
   }
 
   Deskora.App = {
     init,
     navigate,
     rerender,
+    applyTheme,
     getCurrentView: () => currentViewKey,
   };
 

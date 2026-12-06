@@ -1,37 +1,34 @@
-# Deskora (v0)
+# Deskora (v1)
 
-**Deskora** is a zero-server personal desktop productivity hub built with vanilla HTML, CSS, and JavaScript, persisted in `localStorage`, and protected by role-based access control (`admin`, `staff`, `user`).
+**Deskora** is a shared multi-user desktop productivity hub powered by a zero-dependency Python 3 + SQLite backend (`server/app.py`) and a bilingual (`EN` / `TR`), themed (`Light` / `Dark`) web interface.
 
-## Features in Version 0
+## What's New in Version 1
 
-- **Authentication & Role-Based Access Control (RBAC)** ([src/auth.js](src/auth.js))
-  - Sign in, sign up, or use 1-click demo accounts.
-  - **Admin**: Full access to all modules, user creation, role assignment, account suspension, JSON backup import/export, demo reset, and audit logs.
-  - **Staff**: Personal workspace + shared team tasks, notes, events, and files + read-only team directory.
-  - **User**: Personal workspace + read-only access to shared team resources.
-- **Dashboard** ([src/views/dashboard.js](src/views/dashboard.js)) — Daily overview, live KPIs, quick capture for tasks/notes, priority task toggle, upcoming schedule, and pinned notes.
-- **Tasks** ([src/views/tasks.js](src/views/tasks.js)) — List and Kanban board views with status, priority, due dates, tags, scope (`Personal` / `Shared`), and search/filtering.
-- **Notes** ([src/views/notes.js](src/views/notes.js)) — Folder-organized Markdown notes with Write / Split / Preview modes, pin support, word counter, and `.md` export.
-- **Focus Timer** ([src/views/timer.js](src/views/timer.js)) — Pomodoro, Deep Work, Break, and custom minute presets with circular progress ring, optional task linking, sidebar mini-widget, Web Audio chime, and session history.
-- **Calendar** ([src/views/calendar.js](src/views/calendar.js)) — Interactive monthly grid and daily agenda that displays both scheduled events and task due dates.
-- **File Vault** ([src/views/files.js](src/views/files.js)) — Local file cabinet supporting drag-and-drop uploads (up to 512 KB per file in `localStorage`), in-app text/code/markdown file creation, image/text preview, and download.
-- **Command Palette (`Ctrl+K`) & Light/Dark Theme** ([src/app.js](src/app.js)).
+- **Login & Role-Based UI Permissions (`Admin`, `Member`, `Viewer`)**
+  - **Admin**: Full access, user & role management, JSON import/export, demo reset.
+  - **Member**: Shared & personal tasks, assignees, comments, `@mentions`, notes, calendar, files, JSON export.
+  - **Viewer**: Read-only observer — creation, editing, commenting, upload, and delete controls are automatically hidden in the UI and enforced (`403 Forbidden`) by the backend.
+- **Shared Tasks with Assignees, Comments & `@Mentions`**
+  - Assign tasks to teammates, discuss in threaded comments, and type `@username` (e.g. `@alex`, `@sam`, `@jamie`) to notify teammates.
+- **Activity Feed & Notifications**
+  - Live workspace activity stream ([src/views/activity.js](src/views/activity.js)) and topbar notification bell with unread counts and direct task deep-links.
+- **Settings, Light/Dark Theme, Turkish/English (`TR`/`EN`) Toggle & Export/Import**
+  - Full UI translation ([src/i18n.js](src/i18n.js)), persisted theme/language preferences, and JSON backup import/export ([src/views/settings.js](src/views/settings.js)).
+- **Shared SQLite Backend & Deployment**
+  - SQLite schema ([server/schema.sql](server/schema.sql)), REST API ([server/app.py](server/app.py)), Docker ([Dockerfile](Dockerfile)), Render blueprint ([render.yaml](render.yaml)), and [DEPLOYMENT.md](DEPLOYMENT.md).
 
-## How to Run
+## Quick Start
 
-No build step or server is required:
+```bash
+python server/app.py
+```
 
-1. **Direct file open**: Double-click `index.html` (or open it in any modern browser).
-2. **Optional local static server**:
-   ```bash
-   python -m http.server 8080
-   ```
-   Then visit `http://localhost:8080`.
+Then open `http://127.0.0.1:8000`.
 
 ## Demo Accounts
 
-| Role  | Email              | Password   |
-|-------|--------------------|------------|
-| Admin | `alex@deskora.app` | `admin123` |
-| Staff | `sam@deskora.app`  | `staff123` |
-| User  | `jamie@deskora.app`| `user123`  |
+| Role | Handle | Email | Password |
+|------|--------|-------|----------|
+| Admin | `@alex` | `alex@deskora.app` | `admin123` |
+| Member | `@sam` | `sam@deskora.app` | `member123` |
+| Viewer | `@jamie` | `jamie@deskora.app` | `viewer123` |

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Deskora v0 — Calendar & Schedule View
+   Deskora v1 — Calendar View (Backend Sync + RBAC)
    ========================================================================== */
 
 (function (global) {
@@ -10,7 +10,7 @@
   const now = new Date();
   const uiState = {
     year: now.getFullYear(),
-    month: now.getMonth(), // 0-11
+    month: now.getMonth(),
     selectedDate: null,
   };
 
@@ -22,16 +22,21 @@
   }
 
   function openEventModal(eventId, defaultDate, ctx) {
-    const { Store, Auth } = Deskora;
+    const { Store, Auth, I18n } = Deskora;
+    const t = I18n.t;
     const state = Store.getState();
     const user = Auth.getCurrentUser();
-    const existing = eventId ? state.events.find((e) => e.id === eventId) : null;
-    if (existing && !Store.canEditItem(user, existing)) {
-      Store.showToast("Read-only: you cannot edit this shared event.", "warning");
+    if (!Store.canWrite(user)) {
+      Store.showToast(t("viewer_banner"), "warning");
       return;
     }
 
-    const canShare = Store.canCreateShared(user);
+    const existing = eventId ? state.events.find((e) => e.id === eventId) : null;
+    if (existing && !Store.canEditItem(user, existing)) {
+      Store.showToast("No permission to edit event.", "warning");
+      return;
+    }
+
     const { escapeHtml, toISODate } = Store;
     const dateVal = existing ? existing.date : defaultDate || toISODate(new Date());
 
@@ -39,7 +44,7 @@
       <form id="event-modal-form">
         <div class="form-group">
           <label for="ev-title">Event Title</label>
-          <input id="ev-title" type="text" required value="${escapeHtml(existing ? existing.title : "")}" placeholder="e.g. Deep Work Block, Weekly Review" />
+          <input id="ev-title" type="text" required value="${escapeHtml(existing ? existing.title : "")}" />
         </div>
         <div class="form-row">
           <div class="form-group">
@@ -67,26 +72,26 @@
           </div>
         </div>
         <div class="form-group">
-          <label for="ev-scope">Visibility Scope</label>
-          <select id="ev-scope" ${canShare ? "" : "disabled"}>
-            <option value="personal" ${!existing || existing.scope === "personal" ? "selected" : ""}>Personal</option>
-            <option value="shared" ${existing && existing.scope === "shared" ? "selected" : ""}>Shared Team</option>
+          <label for="ev-scope">Scope</label>
+          <select id="ev-scope">
+            <option value="shared" ${!existing || existing.scope === "shared" ? "selected" : ""}>Shared Team</option>
+            <option value="personal" ${existing && existing.scope === "personal" ? "selected" : ""}>Personal</option>
           </select>
         </div>
         <div class="form-group">
           <label for="ev-notes">Notes</label>
-          <textarea id="ev-notes" rows="2" placeholder="Agenda or prep notes...">${escapeHtml(existing ? existing.notes : "")}</textarea>
+          <textarea id="ev-notes" rows="2">${escapeHtml(existing ? existing.notes : "")}</textarea>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:8px;">
-          <button type="button" class="btn" id="ev-cancel">Cancel</button>
-          <button type="submit" class="btn btn-primary">${existing ? "Save Event" : "Add Event"}</button>
+          <button type="button" class="btn" id="ev-cancel">${escapeHtml(t("cancel"))}</button>
+          <button type="submit" class="btn btn-primary">${escapeHtml(t("save"))}</button>
         </div>
       </form>
     `;
 
-    Store.openModal(existing ? "Edit Event" : "New Event", html, (body) => {
+    Store.openModal(existing ? t("edit") : t("new_event"), html, (body) => {
       body.querySelector("#ev-cancel").onclick = Store.closeModal;
-      body.querySelector("#event-modal-form").onsubmit = (e) => {
+      body.querySelector("#event-modal-form").onsubmit = async (e) => {
         e.preventDefault();
         const title = body.querySelector("#ev-title").value.trim();
         if (!title) return;
@@ -96,51 +101,57 @@
           category: body.querySelector("#ev-category").value,
           startTime: body.querySelector("#ev-start").value,
           endTime: body.querySelector("#ev-end").value,
-          scope: canShare ? body.querySelector("#ev-scope").value : "personal",
+          scope: body.querySelector("#ev-scope").value,
           notes: body.querySelector("#ev-notes").value.trim(),
         };
 
-        if (existing) {
-          Object.assign(existing, payload);
-          Store.logAudit("EVENT_UPDATED", title);
-          Store.showToast("Event updated", "success");
-        } else {
-          state.events.push(
-            Object.assign(
-              {
-                id: Store.uid("evt"),
-                ownerId: user.id,
-                createdAt: new Date().toISOString(),
-              },
-              payload
-            )
-          );
-          Store.logAudit("EVENT_CREATED", title);
-          Store.showToast("Event added to calendar", "success");
+        try {
+          if (Store.isBackendMode()) {
+            if (existing) {
+              await Store.api("PATCH", `/api/events/${encodeURIComponent(existing.id)}`, payload);
+            } else {
+              await Store.api("POST", "/api/events", payload);
+            }
+            await Store.syncWorkspace();
+          } else {
+            const local = Store.ensureLocalFallback();
+            if (existing) {
+              const target = local.events.find((x) => x.id === existing.id);
+              if (target) Object.assign(target, payload);
+            } else {
+              local.events.push(Object.assign({ id: Store.uid("evt"), ownerId: user.id, createdAt: new Date().toISOString() }, payload));
+            }
+            Store.saveLocalFallback(local);
+            await Store.syncWorkspace();
+          }
+          uiState.selectedDate = payload.date;
+          Store.closeModal();
+          Store.showToast(existing ? "Event updated" : "Event added", "success");
+          ctx.rerender();
+        } catch (err) {
+          Store.showToast(err.message, "danger");
         }
-        uiState.selectedDate = payload.date;
-        Store.saveState();
-        Store.closeModal();
-        ctx.rerender();
       };
     });
   }
 
   function render(container, ctx) {
-    const { Store, Auth } = Deskora;
+    const { Store, Auth, I18n } = Deskora;
+    const t = I18n.t;
     const state = Store.getState();
     const user = Auth.getCurrentUser();
     const { escapeHtml, toISODate, formatDateShort } = Store;
+    const canWrite = Store.canWrite(user);
 
     const todayISO = toISODate(new Date());
     if (!uiState.selectedDate) uiState.selectedDate = todayISO;
 
     const visibleEvents = state.events.filter((e) => Store.canSeeItem(user, e));
-    const visibleTasksWithDue = state.tasks.filter((t) => Store.canSeeItem(user, t) && t.dueDate);
+    const visibleTasksWithDue = state.tasks.filter((item) => Store.canSeeItem(user, item) && item.dueDate);
 
     const monthStart = new Date(uiState.year, uiState.month, 1);
-    const monthLabel = monthStart.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-    const startWeekday = monthStart.getDay(); // 0=Sun
+    const monthLabel = monthStart.toLocaleDateString(I18n.getLang(), { month: "long", year: "numeric" });
+    const startWeekday = monthStart.getDay();
     const gridStart = new Date(uiState.year, uiState.month, 1 - startWeekday);
 
     const cells = [];
@@ -148,23 +159,21 @@
       const d = new Date(gridStart);
       d.setDate(gridStart.getDate() + i);
       const iso = toISODate(d);
-      const dayEvents = visibleEvents.filter((e) => e.date === iso);
-      const dayTasks = visibleTasksWithDue.filter((t) => t.dueDate === iso && t.status !== "done");
       cells.push({
         iso,
         dayNum: d.getDate(),
         inMonth: d.getMonth() === uiState.month,
         isToday: iso === todayISO,
         isSelected: iso === uiState.selectedDate,
-        events: dayEvents,
-        tasks: dayTasks,
+        events: visibleEvents.filter((e) => e.date === iso),
+        tasks: visibleTasksWithDue.filter((item) => item.dueDate === iso && item.status !== "done"),
       });
     }
 
     const selEvents = visibleEvents
       .filter((e) => e.date === uiState.selectedDate)
       .sort((a, b) => (a.startTime || "").localeCompare(b.startTime || ""));
-    const selTasks = visibleTasksWithDue.filter((t) => t.dueDate === uiState.selectedDate);
+    const selTasks = visibleTasksWithDue.filter((item) => item.dueDate === uiState.selectedDate);
 
     container.innerHTML = `
       <div class="calendar-layout">
@@ -177,7 +186,7 @@
             </div>
             <div class="toolbar-group">
               <button type="button" class="btn btn-sm" id="cal-today">Today</button>
-              <button type="button" class="btn btn-primary btn-sm" id="cal-add-btn">+ New Event</button>
+              ${canWrite ? `<button type="button" class="btn btn-primary btn-sm" id="cal-add-btn">${escapeHtml(t("new_event"))}</button>` : ""}
             </div>
           </div>
 
@@ -195,12 +204,10 @@
                     (tk) => `<div class="calendar-dot-chip badge-warning">✓ ${escapeHtml(tk.title)}</div>`
                   ),
                 ];
-                const extra = c.events.length + c.tasks.length - chips.length;
                 return `
                   <button type="button" class="calendar-cell ${c.inMonth ? "" : "other-month"} ${c.isToday ? "today" : ""} ${c.isSelected ? "selected" : ""}" data-cal-date="${c.iso}">
                     <span class="calendar-day-num">${c.dayNum}</span>
                     ${chips.join("")}
-                    ${extra > 0 ? `<span class="text-muted" style="font-size:10px;">+${extra} more</span>` : ""}
                   </button>
                 `;
               })
@@ -211,7 +218,7 @@
         <div class="card">
           <div class="card-header">
             <h3 class="card-title">Agenda · ${escapeHtml(formatDateShort(uiState.selectedDate))}</h3>
-            <button type="button" class="btn btn-xs btn-primary" id="cal-add-selected">+ Add</button>
+            ${canWrite ? `<button type="button" class="btn btn-xs btn-primary" id="cal-add-selected">+ Add</button>` : ""}
           </div>
 
           <div style="margin-bottom:14px;">
@@ -229,18 +236,19 @@
                             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
                               <div>
                                 <div style="font-weight:600; font-size:13.5px;">${escapeHtml(ev.title)}</div>
-                                <div class="text-muted" style="font-size:12px;">
-                                  ${escapeHtml(ev.startTime || "All day")}${ev.endTime ? " – " + escapeHtml(ev.endTime) : ""}
-                                  ${ev.scope === "shared" ? " · Shared" : ""}
-                                </div>
+                                <div class="text-muted" style="font-size:12px;">${escapeHtml(ev.startTime || "All day")}${ev.endTime ? " – " + escapeHtml(ev.endTime) : ""}</div>
                               </div>
                               <span class="badge ${categoryBadge(ev.category)}">${escapeHtml(ev.category)}</span>
                             </div>
                             ${ev.notes ? `<div class="text-muted" style="font-size:12px; margin-top:6px;">${escapeHtml(ev.notes)}</div>` : ""}
-                            <div class="toolbar-group" style="margin-top:8px;">
-                              ${editable ? `<button type="button" class="btn btn-xs" data-ev-edit="${escapeHtml(ev.id)}">Edit</button>` : ""}
-                              ${deletable ? `<button type="button" class="btn btn-xs btn-ghost text-danger" data-ev-del="${escapeHtml(ev.id)}">Delete</button>` : ""}
-                            </div>
+                            ${
+                              editable || deletable
+                                ? `<div class="toolbar-group" style="margin-top:8px;">
+                                    ${editable ? `<button type="button" class="btn btn-xs" data-ev-edit="${escapeHtml(ev.id)}">${escapeHtml(t("edit"))}</button>` : ""}
+                                    ${deletable ? `<button type="button" class="btn btn-xs btn-ghost text-danger" data-ev-del="${escapeHtml(ev.id)}">${escapeHtml(t("del"))}</button>` : ""}
+                                  </div>`
+                                : ""
+                            }
                           </div>
                         `;
                       })
@@ -253,14 +261,14 @@
             <div class="text-muted" style="font-size:11.5px; font-weight:700; text-transform:uppercase; margin-bottom:8px;">Tasks Due (${selTasks.length})</div>
             ${
               selTasks.length === 0
-                ? `<div class="text-muted" style="font-size:12.5px;">No tasks due on this date.</div>`
+                ? `<div class="text-muted" style="font-size:12.5px;">No tasks due.</div>`
                 : `<div style="display:flex; flex-direction:column; gap:6px;">
                     ${selTasks
                       .map(
-                        (t) => `
+                        (item) => `
                         <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm);">
-                          <span style="font-size:13px; ${t.status === "done" ? "text-decoration:line-through; color:var(--text-muted);" : ""}">${escapeHtml(t.title)}</span>
-                          <span class="badge badge-subtle">${escapeHtml(t.status)}</span>
+                          <span style="font-size:13px;">${escapeHtml(item.title)}</span>
+                          <span class="badge badge-subtle">${escapeHtml(item.status)}</span>
                         </div>
                       `
                       )
@@ -289,14 +297,17 @@
       render(container, ctx);
     };
     container.querySelector("#cal-today").onclick = () => {
-      const t = new Date();
-      uiState.year = t.getFullYear();
-      uiState.month = t.getMonth();
-      uiState.selectedDate = toISODate(t);
+      const today = new Date();
+      uiState.year = today.getFullYear();
+      uiState.month = today.getMonth();
+      uiState.selectedDate = toISODate(today);
       render(container, ctx);
     };
-    container.querySelector("#cal-add-btn").onclick = () => openEventModal(null, uiState.selectedDate, ctx);
-    container.querySelector("#cal-add-selected").onclick = () => openEventModal(null, uiState.selectedDate, ctx);
+
+    const addBtn = container.querySelector("#cal-add-btn");
+    if (addBtn) addBtn.onclick = () => openEventModal(null, uiState.selectedDate, ctx);
+    const addSel = container.querySelector("#cal-add-selected");
+    if (addSel) addSel.onclick = () => openEventModal(null, uiState.selectedDate, ctx);
 
     container.querySelectorAll("[data-cal-date]").forEach((cell) => {
       cell.onclick = () => {
@@ -310,28 +321,46 @@
     });
 
     container.querySelectorAll("[data-ev-del]").forEach((btn) => {
-      btn.onclick = () => {
-        const id = btn.getAttribute("data-ev-del");
-        const idx = state.events.findIndex((e) => e.id === id);
-        if (idx === -1) return;
-        if (!Store.canDeleteItem(user, state.events[idx])) return;
-        const removed = state.events.splice(idx, 1)[0];
-        Store.logAudit("EVENT_DELETED", removed.title);
-        Store.saveState();
-        Store.showToast("Event deleted", "info");
-        ctx.rerender();
+      btn.onclick = async () => {
+        const eid = btn.getAttribute("data-ev-del");
+        try {
+          if (Store.isBackendMode()) {
+            await Store.api("DELETE", `/api/events/${encodeURIComponent(eid)}`);
+            await Store.syncWorkspace();
+          } else {
+            const local = Store.ensureLocalFallback();
+            local.events = local.events.filter((e) => e.id !== eid);
+            Store.saveLocalFallback(local);
+            await Store.syncWorkspace();
+          }
+          Store.showToast("Event deleted", "info");
+          ctx.rerender();
+        } catch (err) {
+          Store.showToast(err.message, "danger");
+        }
       };
     });
   }
 
   Deskora.Views = Deskora.Views || {};
   Deskora.Views.Calendar = {
-    title: "Calendar",
-    subtitle: "Monthly schedule & task deadlines",
+    get title() {
+      return Deskora.I18n.t("nav_calendar");
+    },
+    get subtitle() {
+      return Deskora.I18n.t("calendar_subtitle");
+    },
     render,
     openEventModal,
-    getTopbarActions: (ctx) => [
-      { label: "+ New Event", variant: "btn-primary", onClick: () => openEventModal(null, uiState.selectedDate, ctx) },
-    ],
+    getTopbarActions: (ctx) =>
+      Deskora.Store.canWrite(Deskora.Auth.getCurrentUser())
+        ? [
+            {
+              label: Deskora.I18n.t("new_event"),
+              variant: "btn-primary",
+              onClick: () => openEventModal(null, uiState.selectedDate, ctx),
+            },
+          ]
+        : [],
   };
 })(window);

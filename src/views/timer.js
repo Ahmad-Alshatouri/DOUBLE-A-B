@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Deskora v0 — Focus Timer (Pomodoro & Deep Work)
+   Deskora v1 — Focus Timer (Backend Sync + RBAC)
    ========================================================================== */
 
 (function (global) {
@@ -46,9 +46,7 @@
       gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.65);
-    } catch (e) {
-      // AudioContext may be blocked if no user gesture
-    }
+    } catch (e) {}
   }
 
   function updateSidebarMiniWidget() {
@@ -79,32 +77,49 @@
     }
   }
 
-  function completeSession() {
+  async function completeSession() {
     stopInterval();
     timerState.running = false;
     playChime();
 
     const { Store, Auth } = Deskora;
     const user = Auth.getCurrentUser();
-    const state = Store.getState();
     const modeObj = MODES.find((m) => m.id === timerState.modeId);
     const label = modeObj ? modeObj.label : "Custom Focus";
     const mins = Math.round(timerState.totalSeconds / 60);
 
-    if (user && (timerState.modeId === "pomodoro" || timerState.modeId === "deep" || timerState.modeId === "custom")) {
-      state.timerSessions.unshift({
-        id: Store.uid("tmr"),
-        userId: user.id,
-        mode: label,
-        minutes: mins,
-        taskId: timerState.linkedTaskId || null,
-        completedAt: new Date().toISOString(),
-      });
-      Store.logAudit("FOCUS_COMPLETED", `${label} (${mins}m)`);
-      Store.saveState();
+    if (
+      user &&
+      Store.canWrite(user) &&
+      (timerState.modeId === "pomodoro" || timerState.modeId === "deep" || timerState.modeId === "custom")
+    ) {
+      try {
+        if (Store.isBackendMode()) {
+          await Store.api("POST", "/api/timer-sessions", {
+            mode: label,
+            minutes: mins,
+            taskId: timerState.linkedTaskId || null,
+          });
+          await Store.syncWorkspace();
+        } else {
+          const local = Store.ensureLocalFallback();
+          local.timerSessions.unshift({
+            id: Store.uid("tmr"),
+            userId: user.id,
+            mode: label,
+            minutes: mins,
+            taskId: timerState.linkedTaskId || null,
+            completedAt: new Date().toISOString(),
+          });
+          Store.saveLocalFallback(local);
+          await Store.syncWorkspace();
+        }
+      } catch (err) {
+        Store.showToast(err.message, "warning");
+      }
     }
 
-    Store.showToast(`${label} session (${mins}m) complete!`, "success");
+    Store.showToast(`${label} (${mins}m) complete!`, "success");
     resetTimer();
     if (Deskora.App && Deskora.App.getCurrentView() === "timer") {
       Deskora.App.rerender();
@@ -135,11 +150,8 @@
 
   function toggleStartPause() {
     timerState.running = !timerState.running;
-    if (timerState.running) {
-      startInterval();
-    } else {
-      stopInterval();
-    }
+    if (timerState.running) startInterval();
+    else stopInterval();
     updateSidebarMiniWidget();
   }
 
@@ -168,13 +180,14 @@
     const state = Store.getState();
     const user = Auth.getCurrentUser();
     const { escapeHtml, formatRelativeTime } = Store;
+    const canWrite = Store.canWrite(user);
 
-    const openTasks = state.tasks.filter((t) => Store.canSeeItem(user, t) && t.status !== "done");
+    const openTasks = state.tasks.filter((item) => Store.canSeeItem(user, item) && item.status !== "done");
     const mySessions = state.timerSessions.filter((s) => s.userId === user.id);
     const totalMinutes = mySessions.reduce((sum, s) => sum + (Number(s.minutes) || 0), 0);
 
     const taskNameById = {};
-    state.tasks.forEach((t) => (taskNameById[t.id] = t.title));
+    state.tasks.forEach((item) => (taskNameById[item.id] = item.title));
 
     const r = 96;
     const circumference = 2 * Math.PI * r;
@@ -209,18 +222,18 @@
               ${timerState.running ? "Pause" : timerState.remainingSeconds < timerState.totalSeconds ? "Resume" : "Start Focus"}
             </button>
             <button type="button" class="btn" id="timer-reset-btn">Reset</button>
-            <button type="button" class="btn btn-ghost" id="timer-finish-btn" title="Log session now">Log Now</button>
+            ${canWrite ? `<button type="button" class="btn btn-ghost" id="timer-finish-btn">Log Now</button>` : ""}
           </div>
 
           <div style="width:100%; max-width:360px; text-align:left; margin-top:4px;">
             <div class="form-group">
-              <label for="timer-task-link">Linked Task (optional)</label>
+              <label for="timer-task-link">Linked Task</label>
               <select id="timer-task-link">
-                <option value="">— No linked task —</option>
+                <option value="">— None —</option>
                 ${openTasks
                   .map(
-                    (t) =>
-                      `<option value="${escapeHtml(t.id)}" ${timerState.linkedTaskId === t.id ? "selected" : ""}>${escapeHtml(t.title)}</option>`
+                    (item) =>
+                      `<option value="${escapeHtml(item.id)}" ${timerState.linkedTaskId === item.id ? "selected" : ""}>${escapeHtml(item.title)}</option>`
                   )
                   .join("")}
               </select>
@@ -242,7 +255,7 @@
           </div>
           ${
             mySessions.length === 0
-              ? `<div class="empty-state">Complete a focus block to see your streak history.</div>`
+              ? `<div class="empty-state">No logged focus sessions yet.</div>`
               : `<div style="display:flex; flex-direction:column; gap:8px;">
                   ${mySessions
                     .slice(0, 12)
@@ -251,9 +264,7 @@
                       <div style="display:flex; align-items:center; justify-content:space-between; padding:9px 11px; border:1px solid var(--border); border-radius:var(--radius-sm);">
                         <div>
                           <div style="font-weight:600; font-size:13px;">${escapeHtml(s.mode)} · ${escapeHtml(s.minutes)}m</div>
-                          <div class="text-muted" style="font-size:12px;">
-                            ${s.taskId && taskNameById[s.taskId] ? escapeHtml(taskNameById[s.taskId]) : "General focus"}
-                          </div>
+                          <div class="text-muted" style="font-size:12px;">${s.taskId && taskNameById[s.taskId] ? escapeHtml(taskNameById[s.taskId]) : "General focus"}</div>
                         </div>
                         <span class="text-muted" style="font-size:11.5px;">${escapeHtml(formatRelativeTime(s.completedAt))}</span>
                       </div>
@@ -283,9 +294,8 @@
       render(container, ctx);
     };
 
-    container.querySelector("#timer-finish-btn").onclick = () => {
-      completeSession();
-    };
+    const finBtn = container.querySelector("#timer-finish-btn");
+    if (finBtn) finBtn.onclick = () => completeSession();
 
     container.querySelector("#timer-task-link").onchange = (e) => {
       timerState.linkedTaskId = e.target.value;
@@ -301,8 +311,12 @@
 
   Deskora.Views = Deskora.Views || {};
   Deskora.Views.Timer = {
-    title: "Focus Timer",
-    subtitle: "Pomodoro & deep work tracker",
+    get title() {
+      return Deskora.I18n.t("nav_timer");
+    },
+    get subtitle() {
+      return Deskora.I18n.t("timer_subtitle");
+    },
     render,
   };
 })(window);
