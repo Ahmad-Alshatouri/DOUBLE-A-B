@@ -436,7 +436,7 @@
     saveState();
   }
 
-  function logAudit(action, target) {
+  function logAudit(action, target, persist = true) {
     const user = Deskora.Auth ? Deskora.Auth.getCurrentUser() : null;
     state.auditLog.unshift({
       id: uid("aud"),
@@ -450,7 +450,19 @@
     if (state.auditLog.length > 150) {
       state.auditLog.length = 150;
     }
-    saveState();
+    if (persist) saveState();
+  }
+
+  function commitTasks(nextTasks, action, target) {
+    const previousTasks = state.tasks;
+    const previousAudit = state.auditLog;
+    state.tasks = nextTasks;
+    state.auditLog = previousAudit.slice();
+    logAudit(action, target, false);
+    if (saveState()) return true;
+    state.tasks = previousTasks;
+    state.auditLog = previousAudit;
+    return false;
   }
 
   // Visibility & RBAC helpers
@@ -536,6 +548,7 @@
     replaceState,
     resetToDemoData,
     logAudit,
+    commitTasks,
     canSeeItem,
     canEditItem,
     canDeleteItem,

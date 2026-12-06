@@ -21,6 +21,11 @@
     return "badge-success";
   }
 
+  function taskClass(task, overdue) {
+    if (task.status === "done") return "badge-subtle calendar-task-done";
+    return overdue ? "badge-danger" : "badge-warning";
+  }
+
   function openEventModal(eventId, defaultDate, ctx) {
     const { Store, Auth } = Deskora;
     const state = Store.getState();
@@ -127,7 +132,7 @@
   }
 
   function render(container, ctx) {
-    const { Store, Auth } = Deskora;
+    const { Store, Auth, Tasks } = Deskora;
     const state = Store.getState();
     const user = Auth.getCurrentUser();
     const { escapeHtml, toISODate, formatDateShort } = Store;
@@ -136,7 +141,7 @@
     if (!uiState.selectedDate) uiState.selectedDate = todayISO;
 
     const visibleEvents = state.events.filter((e) => Store.canSeeItem(user, e));
-    const visibleTasksWithDue = state.tasks.filter((t) => Store.canSeeItem(user, t) && t.dueDate);
+    const visibleTasksWithDue = Tasks.visible(user).filter((task) => Tasks.isDateKey(task.dueDate));
 
     const monthStart = new Date(uiState.year, uiState.month, 1);
     const monthLabel = monthStart.toLocaleDateString(undefined, { month: "long", year: "numeric" });
@@ -149,7 +154,7 @@
       d.setDate(gridStart.getDate() + i);
       const iso = toISODate(d);
       const dayEvents = visibleEvents.filter((e) => e.date === iso);
-      const dayTasks = visibleTasksWithDue.filter((t) => t.dueDate === iso && t.status !== "done");
+      const dayTasks = visibleTasksWithDue.filter((t) => t.dueDate === iso);
       cells.push({
         iso,
         dayNum: d.getDate(),
@@ -180,31 +185,37 @@
               <button type="button" class="btn btn-primary btn-sm" id="cal-add-btn">+ New Event</button>
             </div>
           </div>
-
-          <div class="calendar-grid">
+          <p class="task-board-hint">Drag a task to another day, or open it to edit its due date.</p>
+          <div class="calendar-grid-viewport" tabindex="0" role="region" aria-label="Month grid">
+            <div class="calendar-grid">
             ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
               .map((d) => `<div class="calendar-dow">${d}</div>`)
               .join("")}
             ${cells
               .map((c) => {
-                const chips = [
-                  ...c.events.slice(0, 2).map(
-                    (ev) => `<div class="calendar-dot-chip ${categoryBadge(ev.category)}">${escapeHtml(ev.title)}</div>`
-                  ),
-                  ...c.tasks.slice(0, Math.max(0, 2 - c.events.length)).map(
-                    (tk) => `<div class="calendar-dot-chip badge-warning">✓ ${escapeHtml(tk.title)}</div>`
-                  ),
-                ];
-                const extra = c.events.length + c.tasks.length - chips.length;
+                const chips = c.tasks.map((task) => {
+                  const title = escapeHtml(task.title);
+                  const id = escapeHtml(task.id);
+                  const overdue = Tasks.isOverdue(task, todayISO);
+                  const state = overdue ? "Overdue" : Tasks.statusLabels[task.status];
+                  const caption = `${title} · ${escapeHtml(state)}`;
+                  const classes = `calendar-dot-chip calendar-task-chip ${taskClass(task, overdue)}`;
+                  if (!Store.canEditItem(user, task)) return `<span class="${classes}" title="${caption}">${title}</span>`;
+                  return `<button type="button" class="${classes}" title="${caption}" aria-label="${caption}" draggable="true" data-task-drag="${id}" data-cal-task="${id}">${title}</button>`;
+                });
+                for (const event of c.events) {
+                  chips.push(`<span class="calendar-dot-chip ${categoryBadge(event.category)}" title="${escapeHtml(event.title)}">${escapeHtml(event.title)}</span>`);
+                }
+                const dateLabel = new Date(`${c.iso}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "full" });
                 return `
-                  <button type="button" class="calendar-cell ${c.inMonth ? "" : "other-month"} ${c.isToday ? "today" : ""} ${c.isSelected ? "selected" : ""}" data-cal-date="${c.iso}">
-                    <span class="calendar-day-num">${c.dayNum}</span>
-                    ${chips.join("")}
-                    ${extra > 0 ? `<span class="text-muted" style="font-size:10px;">+${extra} more</span>` : ""}
-                  </button>
+                  <div class="calendar-cell ${c.inMonth ? "" : "other-month"} ${c.isToday ? "today" : ""} ${c.isSelected ? "selected" : ""}" data-cal-date="${c.iso}">
+                    <button type="button" class="calendar-day-num" aria-label="${escapeHtml(dateLabel)}" aria-pressed="${c.isSelected}" ${c.isToday ? 'aria-current="date"' : ""}>${c.dayNum}</button>
+                    ${chips.length ? `<div class="calendar-cell-items">${chips.join("")}</div>` : ""}
+                  </div>
                 `;
               })
               .join("")}
+            </div>
           </div>
         </div>
 
@@ -256,14 +267,18 @@
                 ? `<div class="text-muted" style="font-size:12.5px;">No tasks due on this date.</div>`
                 : `<div style="display:flex; flex-direction:column; gap:6px;">
                     ${selTasks
-                      .map(
-                        (t) => `
-                        <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm);">
-                          <span style="font-size:13px; ${t.status === "done" ? "text-decoration:line-through; color:var(--text-muted);" : ""}">${escapeHtml(t.title)}</span>
-                          <span class="badge badge-subtle">${escapeHtml(t.status)}</span>
-                        </div>
-                      `
-                      )
+                      .map((task) => {
+                        const id = escapeHtml(task.id);
+                        const canEdit = Store.canEditItem(user, task);
+                        const overdue = Tasks.isOverdue(task, todayISO);
+                        return `<div class="calendar-agenda-task ${overdue ? "task-overdue" : ""}" ${canEdit ? `draggable="true" data-task-drag="${id}"` : ""}>
+                          <span class="${task.status === "done" ? "calendar-task-done" : ""}">${escapeHtml(task.title)}</span>
+                          <div class="toolbar-group">
+                            <span class="badge ${overdue ? "badge-danger" : "badge-subtle"}">${overdue ? "Overdue" : escapeHtml(Tasks.statusLabels[task.status])}</span>
+                            ${canEdit ? `<button type="button" class="btn btn-xs" data-cal-task="${id}">Edit</button>` : ""}
+                          </div>
+                        </div>`;
+                      })
                       .join("")}
                   </div>`
             }
@@ -299,10 +314,29 @@
     container.querySelector("#cal-add-selected").onclick = () => openEventModal(null, uiState.selectedDate, ctx);
 
     container.querySelectorAll("[data-cal-date]").forEach((cell) => {
-      cell.onclick = () => {
-        uiState.selectedDate = cell.getAttribute("data-cal-date");
+      cell.onclick = (event) => {
+        if (event.target.closest("[data-cal-task]")) return;
+        uiState.selectedDate = cell.dataset.calDate;
         render(container, ctx);
+        container.querySelector(`[data-cal-date="${uiState.selectedDate}"] .calendar-day-num`)?.focus();
       };
+    });
+
+    container.querySelectorAll("[data-cal-task]").forEach((button) => {
+      button.onclick = () => Deskora.Views.Tasks.openTaskModal(button.dataset.calTask, ctx);
+    });
+
+    Deskora.bindTaskDrag(container.querySelector(".calendar-layout"), {
+      target: "[data-cal-date]",
+      onDrop(id, cell) {
+        const dueDate = cell.dataset.calDate;
+        if (visibleTasksWithDue.find((task) => task.id === id)?.dueDate === dueDate) return;
+        const task = Tasks.update(id, { dueDate });
+        if (!task) return;
+        uiState.selectedDate = dueDate;
+        Store.showToast(`Task moved to ${formatDateShort(dueDate)}`, "success");
+        ctx.rerender();
+      },
     });
 
     container.querySelectorAll("[data-ev-edit]").forEach((btn) => {

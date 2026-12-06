@@ -8,16 +8,15 @@
   const Deskora = (global.Deskora = global.Deskora || {});
 
   function render(container, ctx) {
-    const { Store, Auth } = Deskora;
+    const { Store, Auth, Tasks } = Deskora;
     const state = Store.getState();
     const user = Auth.getCurrentUser();
     const { escapeHtml, toISODate, formatDateShort, formatRelativeTime } = Store;
     const today = toISODate(new Date());
 
-    const visibleTasks = state.tasks.filter((t) => Store.canSeeItem(user, t));
-    const openTasks = visibleTasks.filter((t) => t.status !== "done");
+    const openTasks = Tasks.visible(user).filter(Tasks.isOpen);
     const dueTodayTasks = openTasks.filter((t) => t.dueDate === today);
-    const overdueTasks = openTasks.filter((t) => t.dueDate && t.dueDate < today);
+    const overdueTasks = openTasks.filter((task) => Tasks.isOverdue(task, today));
 
     const visibleNotes = state.notes.filter((n) => Store.canSeeItem(user, n));
     const visibleEvents = state.events
@@ -225,12 +224,12 @@
     container.querySelectorAll("[data-dash-toggle]").forEach((cb) => {
       cb.addEventListener("change", () => {
         const id = cb.getAttribute("data-dash-toggle");
-        const task = state.tasks.find((t) => t.id === id);
-        if (!task || !Store.canEditItem(user, task)) return;
-        task.status = cb.checked ? "done" : "todo";
-        task.updatedAt = new Date().toISOString();
-        Store.saveState();
-        Store.showToast(`Marked "${task.title}" as ${task.status}`, "success");
+        const task = Tasks.update(id, { status: cb.checked ? "done" : "todo" });
+        if (!task) {
+          cb.checked = !cb.checked;
+          return;
+        }
+        Store.showToast(`Marked "${task.title}" as ${Tasks.statusLabels[task.status]}`, "success");
         ctx.rerender();
       });
     });
@@ -246,21 +245,7 @@
         const now = new Date().toISOString();
 
         if (type === "task") {
-          state.tasks.unshift({
-            id: Store.uid("tsk"),
-            title,
-            description: "",
-            status: "todo",
-            priority: sel,
-            dueDate: today,
-            tags: ["quick"],
-            scope: "personal",
-            ownerId: user.id,
-            assigneeId: user.id,
-            createdAt: now,
-            updatedAt: now,
-          });
-          Store.logAudit("TASK_CREATED", title);
+          if (!Tasks.create({ title, priority: sel, dueDate: today, tags: ["quick"] })) return;
           Store.showToast("Task added to Today's list", "success");
         } else {
           const folderMap = { medium: "Personal", high: "Work", urgent: "Ideas", low: "Personal" };
@@ -280,7 +265,6 @@
           Store.logAudit("NOTE_CREATED", title);
           Store.showToast("Quick note saved", "success");
         }
-        Store.saveState();
         ctx.rerender();
       });
     }

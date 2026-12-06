@@ -1,381 +1,366 @@
-/* ==========================================================================
-   Deskora v0 — Tasks View (List & Kanban Board)
-   ========================================================================== */
-
+/* Deskora — Task list, Kanban board and task editor */
 (function (global) {
   "use strict";
 
-  const Deskora = (global.Deskora = global.Deskora || {});
+  const Deskora = global.Deskora;
+  const { Auth, Store, Tasks, TaskAssistant } = Deskora;
+  const { escapeHtml, formatDateShort } = Store;
+  const uiState = { mode: "list", search: "", priorityFilter: "all", scopeFilter: "all" };
 
-  const uiState = {
-    mode: "list", // "list" | "kanban"
-    search: "",
-    priorityFilter: "all",
-    scopeFilter: "all",
-  };
-
-  function priorityBadge(p) {
-    if (p === "urgent") return "badge-danger";
-    if (p === "high") return "badge-warning";
-    if (p === "medium") return "badge-accent";
-    return "badge-subtle";
+  function priorityBadge(priority) {
+    return { urgent: "badge-danger", high: "badge-warning", medium: "badge-accent" }[priority] || "badge-subtle";
   }
 
-  function statusLabel(s) {
-    if (s === "in_progress") return "In Progress";
-    if (s === "done") return "Done";
-    return "To Do";
+  function options(entries, selected) {
+    return entries.map(([value, label]) =>
+      `<option value="${escapeHtml(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(label)}</option>`
+    ).join("");
   }
 
-  function openTaskModal(taskId, ctx) {
-    const { Store, Auth } = Deskora;
-    const state = Store.getState();
+  function titleCase(value) {
+    return value.charAt(0).toUpperCase() + value.slice(1);
+  }
+
+  function subtaskRow({ title, done }) {
+    return `<div class="subtask-row">
+      <input type="checkbox" data-subtask-done aria-label="Subtask complete" ${done ? "checked" : ""} />
+      <input type="text" data-subtask-title aria-label="Subtask title" maxlength="160" value="${escapeHtml(title)}" />
+      <button type="button" class="btn btn-xs btn-ghost" data-subtask-remove aria-label="Remove subtask">×</button>
+    </div>`;
+  }
+
+  function openTaskModal(taskId, ctx, draft = {}) {
     const user = Auth.getCurrentUser();
-    const existing = taskId ? state.tasks.find((t) => t.id === taskId) : null;
-    if (existing && !Store.canEditItem(user, existing)) {
+    const existing = taskId ? Tasks.visible(user).find((task) => task.id === taskId) : null;
+    if (taskId && (!existing || !Store.canEditItem(user, existing))) {
       Store.showToast("Read-only: you do not have permission to edit this task.", "warning");
       return;
     }
 
+    const task = existing || draft;
     const canShare = Store.canCreateShared(user);
-    const { escapeHtml, toISODate } = Store;
-
-    const userOptions = state.users
-      .filter((u) => u.active)
-      .map(
-        (u) =>
-          `<option value="${escapeHtml(u.id)}" ${(existing ? existing.assigneeId : user.id) === u.id ? "selected" : ""}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`
-      )
-      .join("");
-
+    const dueDate = existing ? existing.dueDate : draft.dueDate ?? Store.toISODate(new Date());
+    const assignees = Store.getState().users.filter((candidate) => candidate.active || candidate.id === task.assigneeId);
+    const repeatOptions = Tasks.recurrences.map((value) => [value, value === "none" ? "Does not repeat" : titleCase(value)]);
     const html = `
       <form id="task-modal-form">
         <div class="form-group">
           <label for="tm-title">Task Title</label>
-          <input id="tm-title" type="text" required value="${escapeHtml(existing ? existing.title : "")}" placeholder="What needs to get done?" />
+          <input id="tm-title" type="text" required maxlength="500" value="${escapeHtml(task.title)}" placeholder="What needs to get done?" />
         </div>
         <div class="form-group">
           <label for="tm-desc">Description</label>
-          <textarea id="tm-desc" rows="3" placeholder="Details, links, acceptance criteria...">${escapeHtml(existing ? existing.description : "")}</textarea>
+          <textarea id="tm-desc" rows="3" placeholder="Details, links, acceptance criteria...">${escapeHtml(task.description)}</textarea>
         </div>
         <div class="form-row">
-          <div class="form-group">
-            <label for="tm-status">Status</label>
-            <select id="tm-status">
-              <option value="todo" ${!existing || existing.status === "todo" ? "selected" : ""}>To Do</option>
-              <option value="in_progress" ${existing && existing.status === "in_progress" ? "selected" : ""}>In Progress</option>
-              <option value="done" ${existing && existing.status === "done" ? "selected" : ""}>Done</option>
-            </select>
+          <div class="form-group"><label for="tm-status">Status</label>
+            <select id="tm-status">${options(Object.entries(Tasks.statusLabels), task.status || "todo")}</select>
           </div>
-          <div class="form-group">
-            <label for="tm-priority">Priority</label>
-            <select id="tm-priority">
-              <option value="low" ${existing && existing.priority === "low" ? "selected" : ""}>Low</option>
-              <option value="medium" ${!existing || existing.priority === "medium" ? "selected" : ""}>Medium</option>
-              <option value="high" ${existing && existing.priority === "high" ? "selected" : ""}>High</option>
-              <option value="urgent" ${existing && existing.priority === "urgent" ? "selected" : ""}>Urgent</option>
-            </select>
+          <div class="form-group"><label for="tm-priority">Priority</label>
+            <select id="tm-priority">${options(Tasks.priorities.map((value) => [value, titleCase(value)]), task.priority || "medium")}</select>
           </div>
         </div>
         <div class="form-row">
-          <div class="form-group">
-            <label for="tm-due">Due Date</label>
-            <input id="tm-due" type="date" value="${escapeHtml(existing ? existing.dueDate : toISODate(new Date()))}" />
+          <div class="form-group"><label for="tm-due">Due Date</label>
+            <input id="tm-due" type="date" value="${escapeHtml(dueDate)}" />
           </div>
-          <div class="form-group">
-            <label for="tm-scope">Visibility Scope</label>
-            <select id="tm-scope" ${canShare ? "" : "disabled"}>
-              <option value="personal" ${!existing || existing.scope === "personal" ? "selected" : ""}>Personal</option>
-              <option value="shared" ${existing && existing.scope === "shared" ? "selected" : ""}>Shared Team</option>
-            </select>
+          <div class="form-group"><label for="tm-repeat">Repeat</label>
+            <select id="tm-repeat">${options(repeatOptions, task.recurrence || "none")}</select>
           </div>
         </div>
         <div class="form-row">
-          <div class="form-group">
-            <label for="tm-assignee">Assignee</label>
-            <select id="tm-assignee" ${canShare ? "" : "disabled"}>${userOptions}</select>
+          <div class="form-group"><label for="tm-scope">Visibility Scope</label>
+            <select id="tm-scope" ${canShare ? "" : "disabled"}>${options([["personal", "Personal"], ["shared", "Shared Team"]], task.scope || "personal")}</select>
           </div>
-          <div class="form-group">
-            <label for="tm-tags">Tags (comma-separated)</label>
-            <input id="tm-tags" type="text" value="${escapeHtml(existing && existing.tags ? existing.tags.join(", ") : "")}" placeholder="focus, sprint" />
+          <div class="form-group"><label for="tm-assignee">Assignee</label>
+            <select id="tm-assignee" ${canShare ? "" : "disabled"}>${options(assignees.map((candidate) => [candidate.id, `${candidate.name} (${candidate.role})`]), task.assigneeId || user.id)}</select>
           </div>
         </div>
-        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
+        <div class="form-group"><label for="tm-tags">Labels (comma-separated)</label>
+          <input id="tm-tags" type="text" value="${escapeHtml(Tasks.labels(task.tags).join(", "))}" placeholder="focus, sprint" />
+        </div>
+        <div class="form-group">
+          <div class="subtasks-heading"><h4>Subtasks</h4><button type="button" class="btn btn-sm" id="tm-breakdown">Break Down Task</button></div>
+          <div id="tm-subtasks">${Tasks.subtasks(task.subtasks).map(subtaskRow).join("")}</div>
+          <div class="subtask-entry">
+            <input id="tm-subtask-new" type="text" maxlength="160" aria-label="New subtask" placeholder="Add a subtask" />
+            <button type="button" class="btn btn-sm" id="tm-subtask-add">Add</button>
+          </div>
+          <p id="tm-breakdown-message" class="task-feedback" role="status"></p>
+        </div>
+        <div class="task-modal-actions">
           <button type="button" class="btn" id="tm-cancel">Cancel</button>
           <button type="submit" class="btn btn-primary">${existing ? "Save Changes" : "Create Task"}</button>
         </div>
-      </form>
-    `;
+      </form>`;
 
     Store.openModal(existing ? "Edit Task" : "New Task", html, (body) => {
-      body.querySelector("#tm-cancel").onclick = Store.closeModal;
-      body.querySelector("#task-modal-form").onsubmit = (e) => {
-        e.preventDefault();
-        const title = body.querySelector("#tm-title").value.trim();
-        if (!title) return;
-        const tags = body
-          .querySelector("#tm-tags")
-          .value.split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const now = new Date().toISOString();
+      const form = body.querySelector("#task-modal-form");
+      const field = (id) => form.querySelector(`#tm-${id}`);
+      const pending = field("subtask-new");
+      const rows = field("subtasks");
+      const feedback = field("breakdown-message");
+      const breakdown = field("breakdown");
+      field("title").oninput = () => field("title").setCustomValidity("");
 
+      function taskTitle() {
+        const title = field("title").value.trim();
+        if (!title) {
+          field("title").setCustomValidity("Enter a task title.");
+          field("title").reportValidity();
+        }
+        return title;
+      }
+
+      function readSubtasks() {
+        const items = Array.from(rows.children, (row) => ({
+          title: row.querySelector("[data-subtask-title]").value,
+          done: row.querySelector("[data-subtask-done]").checked,
+        }));
+        if (pending.value.trim()) items.push({ title: pending.value, done: false });
+        return Tasks.subtasks(items);
+      }
+
+      function addPending() {
+        const title = pending.value.trim();
+        if (!title) return;
+        rows.insertAdjacentHTML("beforeend", subtaskRow({ title, done: false }));
+        pending.value = "";
+        pending.focus();
+      }
+
+      rows.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-subtask-remove]");
+        if (!button) return;
+        button.closest(".subtask-row").remove();
+        pending.focus();
+      });
+      field("subtask-add").onclick = addPending;
+      pending.onkeydown = (event) => {
+        if (event.key !== "Enter" || event.isComposing) return;
+        event.preventDefault();
+        addPending();
+      };
+
+      breakdown.onclick = async () => {
+        const title = taskTitle();
+        const description = field("desc").value.trim();
+        if (!title) return;
+        breakdown.disabled = true;
+        feedback.textContent = "Generating subtasks…";
+        try {
+          const suggestions = await TaskAssistant.suggestSubtasks({ title, description, subtasks: readSubtasks() });
+          if (!form.isConnected || form.closest(".modal-backdrop").classList.contains("hidden")) return;
+          if (title !== field("title").value.trim() || description !== field("desc").value.trim()) {
+            feedback.textContent = "The task changed. Generate subtasks again for the current details.";
+            return;
+          }
+          const names = new Set(readSubtasks().map((item) => item.title.toLowerCase()));
+          const fresh = suggestions.filter((suggestion) => !names.has(suggestion.toLowerCase()));
+          rows.insertAdjacentHTML("beforeend", fresh.map((suggestion) => subtaskRow({ title: suggestion, done: false })).join(""));
+          feedback.textContent = fresh.length ? `${fresh.length} suggested subtasks added.` : "No additional subtasks to add.";
+        } catch {
+          feedback.textContent = "Subtasks could not be generated. Try again.";
+        } finally {
+          breakdown.disabled = false;
+        }
+      };
+
+      field("cancel").onclick = Store.closeModal;
+      field("title").focus();
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        const title = taskTitle();
+        if (!title) return;
         const payload = {
           title,
-          description: body.querySelector("#tm-desc").value.trim(),
-          status: body.querySelector("#tm-status").value,
-          priority: body.querySelector("#tm-priority").value,
-          dueDate: body.querySelector("#tm-due").value,
-          scope: canShare ? body.querySelector("#tm-scope").value : "personal",
-          assigneeId: canShare ? body.querySelector("#tm-assignee").value : user.id,
-          tags,
-          updatedAt: now,
+          description: field("desc").value,
+          status: field("status").value,
+          priority: field("priority").value,
+          dueDate: field("due").value,
+          recurrence: field("repeat").value,
+          scope: field("scope").value,
+          assigneeId: field("assignee").value,
+          tags: field("tags").value.split(","),
+          subtasks: readSubtasks(),
         };
-
-        if (existing) {
-          Object.assign(existing, payload);
-          Store.logAudit("TASK_UPDATED", title);
-          Store.showToast("Task updated", "success");
-        } else {
-          state.tasks.unshift(
-            Object.assign(
-              {
-                id: Store.uid("tsk"),
-                ownerId: user.id,
-                createdAt: now,
-              },
-              payload
-            )
-          );
-          Store.logAudit("TASK_CREATED", title);
-          Store.showToast("Task created", "success");
-        }
-        Store.saveState();
+        const saved = existing ? Tasks.update(existing.id, payload) : Tasks.create(payload);
+        if (!saved) return;
+        Store.showToast(existing ? "Task updated" : "Task created", "success");
         Store.closeModal();
         ctx.rerender();
       };
     });
   }
 
-  function render(container, ctx) {
-    const { Store, Auth } = Deskora;
-    const state = Store.getState();
-    const user = Auth.getCurrentUser();
-    const { escapeHtml, formatDateShort } = Store;
+  function taskMetadata(task, today, ownerName) {
+    const checks = Tasks.subtasks(task.subtasks);
+    const completed = checks.filter((item) => item.done).length;
+    return `<div class="task-meta">
+      ${ownerName ? `<span class="badge badge-subtle">${escapeHtml(Tasks.statusLabels[task.status])}</span>` : ""}
+      <span>${task.dueDate ? `Due ${escapeHtml(formatDateShort(task.dueDate))}` : "No due date"}</span>
+      ${Tasks.isOverdue(task, today) ? '<span class="badge badge-danger">Overdue</span>' : ""}
+      ${ownerName ? `<span>Owner: ${escapeHtml(ownerName)}</span>` : ""}
+      ${task.scope === "shared" ? '<span class="badge badge-info">Shared</span>' : ""}
+      ${checks.length ? `<span>${completed}/${checks.length} subtasks</span>` : ""}
+      ${task.recurrence && task.recurrence !== "none" ? `<span class="badge badge-accent">Repeats ${escapeHtml(task.recurrence)}</span>` : ""}
+      ${Tasks.labels(task.tags).map((label) => `<span class="badge badge-subtle task-label">#${escapeHtml(label)}</span>`).join("")}
+    </div>`;
+  }
 
-    const filtered = state.tasks.filter((t) => {
-      if (!Store.canSeeItem(user, t)) return false;
-      if (uiState.priorityFilter !== "all" && t.priority !== uiState.priorityFilter) return false;
-      if (uiState.scopeFilter !== "all" && t.scope !== uiState.scopeFilter) return false;
-      if (uiState.search) {
-        const q = uiState.search.toLowerCase();
-        const hay = `${t.title} ${t.description} ${(t.tags || []).join(" ")}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+  function taskActions(task, user) {
+    const id = escapeHtml(task.id);
+    return `<div class="toolbar-group">
+      ${Store.canEditItem(user, task) ? `<button type="button" class="btn btn-xs" data-task-edit="${id}">Edit</button>` : '<span class="badge badge-subtle">Read-only</span>'}
+      ${Store.canDeleteItem(user, task) ? `<button type="button" class="btn btn-xs btn-ghost text-danger" data-task-del="${id}">Delete</button>` : ""}
+    </div>`;
+  }
 
-    const userNameById = {};
-    state.users.forEach((u) => (userNameById[u.id] = u.name));
-
-    container.innerHTML = `
-      <div class="toolbar">
-        <div class="toolbar-group">
-          <div class="segmented" role="tablist">
-            <button type="button" class="${uiState.mode === "list" ? "active" : ""}" data-task-mode="list">List</button>
-            <button type="button" class="${uiState.mode === "kanban" ? "active" : ""}" data-task-mode="kanban">Kanban</button>
-          </div>
-          <input id="task-search" type="search" style="width:220px;" placeholder="Search tasks..." value="${escapeHtml(uiState.search)}" />
-          <select id="task-priority-filter" style="width:140px;">
-            <option value="all" ${uiState.priorityFilter === "all" ? "selected" : ""}>All Priorities</option>
-            <option value="urgent" ${uiState.priorityFilter === "urgent" ? "selected" : ""}>Urgent</option>
-            <option value="high" ${uiState.priorityFilter === "high" ? "selected" : ""}>High</option>
-            <option value="medium" ${uiState.priorityFilter === "medium" ? "selected" : ""}>Medium</option>
-            <option value="low" ${uiState.priorityFilter === "low" ? "selected" : ""}>Low</option>
-          </select>
-          <select id="task-scope-filter" style="width:130px;">
-            <option value="all" ${uiState.scopeFilter === "all" ? "selected" : ""}>All Scopes</option>
-            <option value="personal" ${uiState.scopeFilter === "personal" ? "selected" : ""}>Personal</option>
-            <option value="shared" ${uiState.scopeFilter === "shared" ? "selected" : ""}>Shared</option>
-          </select>
-        </div>
-        <div class="toolbar-group">
-          <span class="text-muted" style="font-size:12.5px;">${filtered.length} task(s)</span>
-          <button type="button" class="btn btn-primary btn-sm" id="add-task-btn">+ New Task</button>
+  function taskList(tasks, user, today, names) {
+    if (!tasks.length) return '<div class="empty-state">No tasks match your current filters.</div>';
+    return `<div class="task-list">${tasks.map((task) => `<div class="task-row ${task.status === "done" ? "done" : ""} ${Tasks.isOverdue(task, today) ? "task-overdue" : ""}">
+      <div class="task-row-left">
+        <input type="checkbox" class="task-check" data-task-toggle="${escapeHtml(task.id)}" aria-label="Mark ${escapeHtml(task.title)} complete" ${task.status === "done" ? "checked" : ""} ${Store.canEditItem(user, task) ? "" : "disabled"} />
+        <div class="task-copy">
+          <div class="task-title">${escapeHtml(task.title)}</div>
+          ${task.description ? `<p class="task-description text-muted">${escapeHtml(task.description)}</p>` : ""}
+          <span class="badge ${priorityBadge(task.priority)}">${escapeHtml(task.priority)}</span>
+          ${taskMetadata(task, today, names.get(task.ownerId) || "Unknown")}
         </div>
       </div>
+      ${taskActions(task, user)}
+    </div>`).join("")}</div>`;
+  }
 
-      <div id="tasks-stage"></div>
-    `;
-
-    const stage = container.querySelector("#tasks-stage");
-    if (uiState.mode === "list") {
-      if (filtered.length === 0) {
-        stage.innerHTML = `<div class="empty-state">No tasks match your current filters.</div>`;
-      } else {
-        stage.innerHTML = `<div class="task-list">
-          ${filtered
-            .map((t) => {
-              const editable = Store.canEditItem(user, t);
-              const deletable = Store.canDeleteItem(user, t);
-              return `
-                <div class="task-row ${t.status === "done" ? "done" : ""}">
-                  <div class="task-row-left">
-                    <input type="checkbox" class="task-check" data-task-toggle="${escapeHtml(t.id)}" ${t.status === "done" ? "checked" : ""} ${editable ? "" : "disabled"} />
-                    <div>
-                      <div class="task-title">${escapeHtml(t.title)}</div>
-                      ${t.description ? `<div class="text-muted" style="font-size:12.5px; margin-top:2px;">${escapeHtml(t.description)}</div>` : ""}
-                      <div class="task-meta">
-                        <span class="badge ${priorityBadge(t.priority)}">${escapeHtml(t.priority)}</span>
-                        <span class="badge badge-subtle">${escapeHtml(statusLabel(t.status))}</span>
-                        <span>Due: ${escapeHtml(formatDateShort(t.dueDate))}</span>
-                        <span>Owner: ${escapeHtml(userNameById[t.ownerId] || "Unknown")}</span>
-                        ${t.scope === "shared" ? `<span class="badge badge-info">Shared</span>` : ""}
-                        ${(t.tags || []).map((tag) => `<span class="badge badge-subtle">#${escapeHtml(tag)}</span>`).join("")}
-                      </div>
-                    </div>
-                  </div>
-                  <div class="toolbar-group">
-                    ${
-                      editable
-                        ? `<button type="button" class="btn btn-xs" data-task-edit="${escapeHtml(t.id)}">Edit</button>`
-                        : `<span class="badge badge-subtle">Read-only</span>`
-                    }
-                    ${
-                      deletable
-                        ? `<button type="button" class="btn btn-xs btn-ghost text-danger" data-task-del="${escapeHtml(t.id)}">Delete</button>`
-                        : ""
-                    }
-                  </div>
-                </div>
-              `;
-            })
-            .join("")}
-        </div>`;
-      }
-    } else {
-      const cols = [
-        { key: "todo", label: "To Do" },
-        { key: "in_progress", label: "In Progress" },
-        { key: "done", label: "Done" },
-      ];
-      stage.innerHTML = `<div class="kanban-board">
-        ${cols
-          .map((col) => {
-            const items = filtered.filter((t) => t.status === col.key);
-            return `
-              <div class="kanban-col">
-                <div class="kanban-col-header">
-                  <span>${col.label}</span>
-                  <span class="badge badge-subtle">${items.length}</span>
-                </div>
-                <div class="kanban-cards">
-                  ${
-                    items.length === 0
-                      ? `<div class="text-muted" style="font-size:12px; text-align:center; padding:18px 8px;">Empty</div>`
-                      : items
-                          .map((t) => {
-                            const editable = Store.canEditItem(user, t);
-                            const deletable = Store.canDeleteItem(user, t);
-                            return `
-                              <div class="kanban-card">
-                                <div style="display:flex; justify-content:space-between; gap:6px; align-items:flex-start;">
-                                  <strong style="font-size:13px;">${escapeHtml(t.title)}</strong>
-                                  <span class="badge ${priorityBadge(t.priority)}">${escapeHtml(t.priority)}</span>
-                                </div>
-                                ${t.description ? `<p class="text-muted" style="font-size:12px; margin:6px 0 0;">${escapeHtml(t.description)}</p>` : ""}
-                                <div class="task-meta" style="margin-top:8px;">
-                                  <span>${escapeHtml(formatDateShort(t.dueDate))}</span>
-                                  ${t.scope === "shared" ? `<span class="badge badge-info">Shared</span>` : ""}
-                                </div>
-                                <div class="kanban-card-actions">
-                                  <select class="btn-xs" data-kanban-move="${escapeHtml(t.id)}" ${editable ? "" : "disabled"} style="width:auto; padding:3px 6px; font-size:11.5px;">
-                                    <option value="todo" ${t.status === "todo" ? "selected" : ""}>To Do</option>
-                                    <option value="in_progress" ${t.status === "in_progress" ? "selected" : ""}>In Progress</option>
-                                    <option value="done" ${t.status === "done" ? "selected" : ""}>Done</option>
-                                  </select>
-                                  <div class="toolbar-group">
-                                    ${editable ? `<button type="button" class="btn btn-xs" data-task-edit="${escapeHtml(t.id)}">Edit</button>` : ""}
-                                    ${deletable ? `<button type="button" class="btn btn-xs btn-ghost text-danger" data-task-del="${escapeHtml(t.id)}">×</button>` : ""}
-                                  </div>
-                                </div>
-                              </div>
-                            `;
-                          })
-                          .join("")
-                  }
-                </div>
+  function kanbanBoard(tasks, user, today) {
+    return `<p class="task-board-hint">Drag tasks between columns or use the status menu on a card.</p>
+      <div class="kanban-board">${Object.entries(Tasks.statusLabels).map(([status, label]) => {
+        const items = tasks.filter((task) => task.status === status);
+        return `<section class="kanban-col" data-kanban-status="${status}" aria-label="${label}">
+          <div class="kanban-col-header"><span>${label}</span><span class="badge badge-subtle">${items.length}</span></div>
+          <div class="kanban-cards">${items.map((task) => {
+            const editable = Store.canEditItem(user, task);
+            return `<article class="kanban-card ${Tasks.isOverdue(task, today) ? "task-overdue" : ""}" data-task-drag="${escapeHtml(task.id)}" draggable="${editable}">
+              <div class="kanban-task-heading">
+                <strong>${escapeHtml(task.title)}</strong><span class="badge ${priorityBadge(task.priority)}">${escapeHtml(task.priority)}</span>
               </div>
-            `;
-          })
-          .join("")}
-      </div>`;
-    }
+              ${task.description ? `<p class="task-description text-muted">${escapeHtml(task.description)}</p>` : ""}
+              ${taskMetadata(task, today)}
+              <div class="kanban-card-actions">
+                ${editable ? `<select data-kanban-move="${escapeHtml(task.id)}" aria-label="Move ${escapeHtml(task.title)}">${options(Object.entries(Tasks.statusLabels), task.status)}</select>` : ""}
+                ${taskActions(task, user)}
+              </div>
+            </article>`;
+          }).join("") || '<div class="empty-state kanban-empty">No tasks</div>'}</div>
+        </section>`;
+      }).join("")}</div>`;
+  }
 
-    // Event bindings
-    container.querySelectorAll("[data-task-mode]").forEach((b) => {
-      b.onclick = () => {
-        uiState.mode = b.getAttribute("data-task-mode");
-        render(container, ctx);
-      };
+  function render(container, ctx) {
+    const user = Auth.getCurrentUser();
+    const today = Store.toISODate(new Date());
+    const query = uiState.search.toLowerCase();
+    const filtered = Tasks.visible(user).filter((task) => {
+      if (uiState.priorityFilter !== "all" && task.priority !== uiState.priorityFilter) return false;
+      if (uiState.scopeFilter !== "all" && task.scope !== uiState.scopeFilter) return false;
+      return `${task.title} ${task.description} ${Tasks.labels(task.tags).join(" ")}`.toLowerCase().includes(query);
     });
-    container.querySelector("#task-search").oninput = (e) => {
-      uiState.search = e.target.value;
+    const names = new Map(Store.getState().users.map((entry) => [entry.id, entry.name]));
+
+    container.innerHTML = `
+      <form class="card task-entry" id="task-quick-entry">
+        <div><label for="task-natural-language">Describe a task</label>
+          <input id="task-natural-language" type="text" required maxlength="500" placeholder="e.g. Draft the release notes by Friday #work" />
+        </div>
+        <button class="btn" type="submit">Review Task</button>
+      </form>
+      <div class="toolbar task-toolbar">
+        <div class="toolbar-group">
+          <div class="segmented" role="group" aria-label="Task view">
+            <button type="button" class="${uiState.mode === "list" ? "active" : ""}" data-task-mode="list" aria-pressed="${uiState.mode === "list"}">List</button>
+            <button type="button" class="${uiState.mode === "kanban" ? "active" : ""}" data-task-mode="kanban" aria-pressed="${uiState.mode === "kanban"}">Kanban</button>
+          </div>
+          <input id="task-search" type="search" aria-label="Search tasks" placeholder="Search tasks..." value="${escapeHtml(uiState.search)}" />
+          <select id="task-priority-filter" aria-label="Filter by priority">${options([["all", "All Priorities"], ...Tasks.priorities.map((value) => [value, titleCase(value)])], uiState.priorityFilter)}</select>
+          <select id="task-scope-filter" aria-label="Filter by scope">${options([["all", "All Scopes"], ["personal", "Personal"], ["shared", "Shared"]], uiState.scopeFilter)}</select>
+        </div>
+        <span class="text-muted">${filtered.length} ${filtered.length === 1 ? "task" : "tasks"}</span>
+      </div>
+      <div id="tasks-stage">${uiState.mode === "list" ? taskList(filtered, user, today, names) : kanbanBoard(filtered, user, today)}</div>`;
+
+    const entry = container.querySelector("#task-quick-entry");
+    entry.onsubmit = async (event) => {
+      event.preventDefault();
+      const input = entry.querySelector("input");
+      const submit = entry.querySelector("button");
+      const text = input.value.trim();
+      if (!text || submit.disabled) return;
+      submit.disabled = true;
+      submit.textContent = "Preparing…";
+      try {
+        const draft = await TaskAssistant.interpretTask(text);
+        if (entry.isConnected && input.value.trim() === text && document.getElementById("app-modal").classList.contains("hidden")) {
+          openTaskModal(null, ctx, { ...draft, tags: draft.labels });
+        }
+      } catch {
+        Store.showToast("Task entry could not be interpreted. Try again.", "warning");
+      } finally {
+        submit.disabled = false;
+        submit.textContent = "Review Task";
+      }
+    };
+
+    container.querySelectorAll("[data-task-mode]").forEach((button) => {
+      button.onclick = () => { uiState.mode = button.dataset.taskMode; render(container, ctx); };
+    });
+    container.querySelector("#task-search").oninput = (event) => {
+      uiState.search = event.target.value;
+      const caret = event.target.selectionStart;
       render(container, ctx);
       const input = container.querySelector("#task-search");
-      if (input) {
-        input.focus();
-        input.setSelectionRange(input.value.length, input.value.length);
-      }
+      input.focus();
+      input.setSelectionRange(caret, caret);
     };
-    container.querySelector("#task-priority-filter").onchange = (e) => {
-      uiState.priorityFilter = e.target.value;
-      render(container, ctx);
-    };
-    container.querySelector("#task-scope-filter").onchange = (e) => {
-      uiState.scopeFilter = e.target.value;
-      render(container, ctx);
-    };
-    container.querySelector("#add-task-btn").onclick = () => openTaskModal(null, ctx);
+    container.querySelector("#task-priority-filter").onchange = (event) => { uiState.priorityFilter = event.target.value; render(container, ctx); };
+    container.querySelector("#task-scope-filter").onchange = (event) => { uiState.scopeFilter = event.target.value; render(container, ctx); };
 
-    container.querySelectorAll("[data-task-toggle]").forEach((cb) => {
-      cb.onchange = () => {
-        const t = state.tasks.find((item) => item.id === cb.getAttribute("data-task-toggle"));
-        if (!t || !Store.canEditItem(user, t)) return;
-        t.status = cb.checked ? "done" : "todo";
-        t.updatedAt = new Date().toISOString();
-        Store.saveState();
+    container.querySelectorAll("[data-task-toggle]").forEach((input) => {
+      input.onchange = () => {
+        if (!Tasks.update(input.dataset.taskToggle, { status: input.checked ? "done" : "todo" })) input.checked = !input.checked;
+        else ctx.rerender();
+      };
+    });
+    container.querySelectorAll("[data-kanban-move]").forEach((select) => {
+      select.onchange = () => {
+        Tasks.update(select.dataset.kanbanMove, { status: select.value });
         ctx.rerender();
       };
     });
-
-    container.querySelectorAll("[data-kanban-move]").forEach((sel) => {
-      sel.onchange = () => {
-        const t = state.tasks.find((item) => item.id === sel.getAttribute("data-kanban-move"));
-        if (!t || !Store.canEditItem(user, t)) return;
-        t.status = sel.value;
-        t.updatedAt = new Date().toISOString();
-        Store.saveState();
-        ctx.rerender();
-      };
+    container.querySelectorAll("[data-task-edit]").forEach((button) => {
+      button.onclick = () => openTaskModal(button.dataset.taskEdit, ctx);
     });
-
-    container.querySelectorAll("[data-task-edit]").forEach((btn) => {
-      btn.onclick = () => openTaskModal(btn.getAttribute("data-task-edit"), ctx);
-    });
-
-    container.querySelectorAll("[data-task-del]").forEach((btn) => {
-      btn.onclick = () => {
-        const id = btn.getAttribute("data-task-del");
-        const idx = state.tasks.findIndex((item) => item.id === id);
-        if (idx === -1) return;
-        if (!Store.canDeleteItem(user, state.tasks[idx])) return;
-        const removed = state.tasks.splice(idx, 1)[0];
-        Store.logAudit("TASK_DELETED", removed.title);
-        Store.saveState();
+    container.querySelectorAll("[data-task-del]").forEach((button) => {
+      button.onclick = () => {
+        if (!Tasks.remove(button.dataset.taskDel)) return;
         Store.showToast("Task deleted", "info");
         ctx.rerender();
       };
+    });
+
+    const board = container.querySelector(".kanban-board");
+    if (board) Deskora.bindTaskDrag(board, {
+      target: "[data-kanban-status]",
+      insertionPoint(column, source, pointerY) {
+        return Array.from(column.querySelectorAll("[data-task-drag]")).find((card) => {
+          if (card === source) return false;
+          const bounds = card.getBoundingClientRect();
+          return pointerY < bounds.top + bounds.height / 2;
+        });
+      },
+      onDrop(id, column, beforeId) {
+        const status = column.dataset.kanbanStatus;
+        if (Tasks.update(id, { status }, { beforeId })) ctx.rerender();
+      },
     });
   }
 
