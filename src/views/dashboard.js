@@ -126,6 +126,9 @@
                       .slice(0, 5)
                       .map((t) => {
                         const canEdit = Store.canEditItem(user, t);
+                        const attCount =
+                          (Array.isArray(t.linkedNoteIds) ? t.linkedNoteIds.length : 0) +
+                          (Array.isArray(t.linkedFileIds) ? t.linkedFileIds.length : 0);
                         return `
                           <div class="task-row">
                             <div class="task-row-left">
@@ -136,6 +139,7 @@
                                   <span class="badge ${priorityBadge(t.priority)}">${escapeHtml(t.priority)}</span>
                                   <span>${t.dueDate ? "Due " + escapeHtml(formatDateShort(t.dueDate)) : "No due date"}</span>
                                   ${t.scope === "shared" ? `<span class="badge badge-info">Shared</span>` : ""}
+                                  ${attCount > 0 ? `<span class="badge badge-subtle">📎 ${attCount}</span>` : ""}
                                 </div>
                               </div>
                             </div>

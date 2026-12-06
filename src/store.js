@@ -145,6 +145,8 @@
           scope: "personal",
           ownerId: adminId,
           assigneeId: adminId,
+          linkedNoteIds: ["nte_2"],
+          linkedFileIds: [],
           createdAt: now,
           updatedAt: now,
         },
@@ -159,6 +161,8 @@
           scope: "shared",
           ownerId: staffId,
           assigneeId: userId,
+          linkedNoteIds: ["nte_3"],
+          linkedFileIds: ["fil_1"],
           createdAt: now,
           updatedAt: now,
         },
@@ -173,6 +177,8 @@
           scope: "personal",
           ownerId: userId,
           assigneeId: userId,
+          linkedNoteIds: [],
+          linkedFileIds: [],
           createdAt: now,
           updatedAt: now,
         },
@@ -187,6 +193,8 @@
           scope: "shared",
           ownerId: staffId,
           assigneeId: staffId,
+          linkedNoteIds: [],
+          linkedFileIds: [],
           createdAt: now,
           updatedAt: now,
         },
@@ -201,6 +209,8 @@
           scope: "shared",
           ownerId: adminId,
           assigneeId: staffId,
+          linkedNoteIds: ["nte_1"],
+          linkedFileIds: ["fil_2"],
           createdAt: now,
           updatedAt: now,
         },
@@ -258,6 +268,19 @@
           createdAt: now,
           updatedAt: now,
         },
+        {
+          id: "nte_5",
+          title: "Q4 Release Planning Meeting",
+          folder: "Meeting Notes",
+          pinned: false,
+          scope: "shared",
+          ownerId: adminId,
+          tags: ["meeting", "release", "q4"],
+          content:
+            "# Q4 Release Planning Meeting\n\nDiscussed final milestones for the Notes & File Vault update and team QA schedule.\n\n## Decisions\n- Keep zero-server localStorage persistence with clear quota tracking\n- Attach reference specs directly to Kanban and list task cards\n\n## Action Items\n- [ ] Finalize QA checklist for file previews by Friday\n- [ ] Need to review shared permissions with Sam tomorrow\n- [ ] Urgent: Update onboarding guide with shortcut examples today\n- Schedule 30-minute stakeholder walkthrough next week",
+          createdAt: now,
+          updatedAt: now,
+        },
       ],
       events: [
         {
@@ -305,6 +328,7 @@
           mimeType: "text/plain",
           size: 214,
           isDataUrl: false,
+          pinned: true,
           content:
             "Deskora Keyboard Shortcuts\n==========================\nCtrl+K : Open Command Palette\nEsc    : Close active modal / palette\n\nRoles:\n- Admin : Full workspace & user role management\n- Staff : Team & shared content management\n- User  : Personal productivity workspace",
           tags: ["shortcuts", "help"],
@@ -320,9 +344,10 @@
           mimeType: "text/markdown",
           size: 168,
           isDataUrl: false,
+          pinned: false,
           content:
             "# Weekly Review Template\n\n## Wins\n- \n\n## Carry Over\n- \n\n## Next Week Top 3\n1. \n2. \n3. \n",
-          tags: ["template"],
+          tags: ["template", "markdown"],
           scope: "shared",
           ownerId: staffId,
           createdAt: now,
@@ -335,6 +360,7 @@
           mimeType: "application/json",
           size: 129,
           isDataUrl: false,
+          pinned: false,
           content: JSON.stringify(
             {
               app: "Deskora",
@@ -345,13 +371,18 @@
             null,
             2
           ),
-          tags: ["config"],
+          tags: ["config", "json"],
           scope: "personal",
           ownerId: userId,
           createdAt: now,
           updatedAt: now,
         },
       ],
+      aiSettings: {
+        provider: "local",
+        apiKey: "",
+        model: "",
+      },
       timerSessions: [
         {
           id: "tmr_1",
@@ -384,6 +415,39 @@
     };
   }
 
+  function normalizeState(rawState) {
+    const s = rawState && typeof rawState === "object" ? rawState : createSeedState();
+    s.users = Array.isArray(s.users) ? s.users : [];
+    s.tasks = (Array.isArray(s.tasks) ? s.tasks : []).map((t) =>
+      Object.assign({}, t, {
+        tags: Array.isArray(t.tags) ? t.tags : [],
+        linkedNoteIds: Array.isArray(t.linkedNoteIds) ? t.linkedNoteIds : [],
+        linkedFileIds: Array.isArray(t.linkedFileIds) ? t.linkedFileIds : [],
+      })
+    );
+    s.notes = (Array.isArray(s.notes) ? s.notes : []).map((n) =>
+      Object.assign({}, n, {
+        folder: n.folder || "Personal",
+        pinned: Boolean(n.pinned),
+        tags: Array.isArray(n.tags) ? n.tags : [],
+      })
+    );
+    s.events = Array.isArray(s.events) ? s.events : [];
+    s.files = (Array.isArray(s.files) ? s.files : []).map((f) =>
+      Object.assign({}, f, {
+        folder: f.folder || "Documents",
+        pinned: Boolean(f.pinned),
+        tags: Array.isArray(f.tags) ? f.tags : [],
+      })
+    );
+    s.timerSessions = Array.isArray(s.timerSessions) ? s.timerSessions : [];
+    s.auditLog = Array.isArray(s.auditLog) ? s.auditLog : [];
+    if (!s.aiSettings || typeof s.aiSettings !== "object") {
+      s.aiSettings = { provider: "local", apiKey: "", model: "" };
+    }
+    return s;
+  }
+
   let state = loadState();
 
   function loadState() {
@@ -400,7 +464,7 @@
         global.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
         return seeded;
       }
-      return parsed;
+      return normalizeState(parsed);
     } catch (err) {
       console.warn("Deskora: localStorage unavailable, using in-memory seed.", err);
       return createSeedState();
@@ -422,7 +486,7 @@
   }
 
   function replaceState(nextState) {
-    state = nextState;
+    state = normalizeState(nextState);
     saveState();
   }
 
@@ -488,6 +552,116 @@
     return Boolean(user && (user.role === "admin" || user.role === "staff"));
   }
 
+  function parseTags(raw) {
+    const seen = new Set();
+    return String(raw || "")
+      .split(",")
+      .map((s) => s.trim().replace(/^#+/, ""))
+      .filter((tag) => {
+        if (!tag) return false;
+        const key = tag.toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+  }
+
+  function linkNoteToTask(taskId, noteId) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) return false;
+    task.linkedNoteIds = Array.isArray(task.linkedNoteIds) ? task.linkedNoteIds : [];
+    if (!task.linkedNoteIds.includes(noteId)) {
+      task.linkedNoteIds.push(noteId);
+      task.updatedAt = new Date().toISOString();
+      saveState();
+      return true;
+    }
+    return false;
+  }
+
+  function unlinkNoteFromTask(taskId, noteId) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task || !Array.isArray(task.linkedNoteIds)) return false;
+    const idx = task.linkedNoteIds.indexOf(noteId);
+    if (idx !== -1) {
+      task.linkedNoteIds.splice(idx, 1);
+      task.updatedAt = new Date().toISOString();
+      saveState();
+      return true;
+    }
+    return false;
+  }
+
+  function linkFileToTask(taskId, fileId) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) return false;
+    task.linkedFileIds = Array.isArray(task.linkedFileIds) ? task.linkedFileIds : [];
+    if (!task.linkedFileIds.includes(fileId)) {
+      task.linkedFileIds.push(fileId);
+      task.updatedAt = new Date().toISOString();
+      saveState();
+      return true;
+    }
+    return false;
+  }
+
+  function unlinkFileFromTask(taskId, fileId) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task || !Array.isArray(task.linkedFileIds)) return false;
+    const idx = task.linkedFileIds.indexOf(fileId);
+    if (idx !== -1) {
+      task.linkedFileIds.splice(idx, 1);
+      task.updatedAt = new Date().toISOString();
+      saveState();
+      return true;
+    }
+    return false;
+  }
+
+  function getTasksForNote(noteId, user) {
+    return state.tasks.filter(
+      (t) => canSeeItem(user, t) && Array.isArray(t.linkedNoteIds) && t.linkedNoteIds.includes(noteId)
+    );
+  }
+
+  function getTasksForFile(fileId, user) {
+    return state.tasks.filter(
+      (t) => canSeeItem(user, t) && Array.isArray(t.linkedFileIds) && t.linkedFileIds.includes(fileId)
+    );
+  }
+
+  function cleanupDeletedNoteLinks(noteId) {
+    state.tasks.forEach((t) => {
+      if (Array.isArray(t.linkedNoteIds)) {
+        t.linkedNoteIds = t.linkedNoteIds.filter((id) => id !== noteId);
+      }
+    });
+  }
+
+  function cleanupDeletedFileLinks(fileId) {
+    state.tasks.forEach((t) => {
+      if (Array.isArray(t.linkedFileIds)) {
+        t.linkedFileIds = t.linkedFileIds.filter((id) => id !== fileId);
+      }
+    });
+  }
+
+  function getStorageUsage() {
+    let usedBytes = 0;
+    try {
+      const raw = global.localStorage.getItem(STORAGE_KEY) || JSON.stringify(state);
+      usedBytes = new Blob([raw]).size;
+    } catch (e) {
+      usedBytes = new Blob([JSON.stringify(state)]).size;
+    }
+    const maxBytes = 5 * 1024 * 1024; // Typical ~5 MB browser localStorage budget
+    return {
+      usedBytes,
+      maxBytes,
+      percent: Math.min(100, Math.round((usedBytes / maxBytes) * 100)),
+    };
+  }
+
   // Toast & Modal helpers
   function showToast(message, variant) {
     const container = document.getElementById("toast-container");
@@ -503,11 +677,15 @@
     }, 3200);
   }
 
-  function openModal(title, htmlContent, onMount) {
+  function openModal(title, htmlContent, onMount, options) {
     const backdrop = document.getElementById("app-modal");
+    const cardEl = document.getElementById("app-modal-card");
     const titleEl = document.getElementById("app-modal-title");
     const bodyEl = document.getElementById("app-modal-body");
     if (!backdrop || !titleEl || !bodyEl) return;
+    if (cardEl) {
+      cardEl.classList.toggle("wide", Boolean(options && options.wide));
+    }
     titleEl.textContent = title;
     bodyEl.innerHTML = htmlContent;
     backdrop.classList.remove("hidden");
@@ -518,6 +696,8 @@
 
   function closeModal() {
     const backdrop = document.getElementById("app-modal");
+    const cardEl = document.getElementById("app-modal-card");
+    if (cardEl) cardEl.classList.remove("wide");
     if (backdrop) backdrop.classList.add("hidden");
   }
 
@@ -531,6 +711,7 @@
     formatDateShort,
     formatRelativeTime,
     formatBytes,
+    parseTags,
     getState,
     saveState,
     replaceState,
@@ -540,6 +721,15 @@
     canEditItem,
     canDeleteItem,
     canCreateShared,
+    linkNoteToTask,
+    unlinkNoteFromTask,
+    linkFileToTask,
+    unlinkFileFromTask,
+    getTasksForNote,
+    getTasksForFile,
+    cleanupDeletedNoteLinks,
+    cleanupDeletedFileLinks,
+    getStorageUsage,
     showToast,
     openModal,
     closeModal,
