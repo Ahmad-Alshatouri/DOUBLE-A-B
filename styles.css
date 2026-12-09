@@ -1403,6 +1403,134 @@ input:focus, select:focus, textarea:focus {
   gap: 10px;
 }
 
+.timer-ring-fg.is-break {
+  stroke: var(--success);
+}
+
+.segmented button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.segmented-sm button {
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
+.timer-cycle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.timer-cycle-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+}
+
+.timer-cycle-dot.done {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.timer-history-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.timer-stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.timer-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+.timer-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+/* Dashboard widgets (Person 3) */
+.widget-task-row { padding: 9px 12px; }
+.widget-task-row.is-overdue { border-left: 3px solid var(--danger); }
+
+.widget-day-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-top: 6px;
+}
+
+.widget-event-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.widget-event-row.is-now {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.focus-now-card.is-active { border-color: rgba(79, 70, 229, 0.35); }
+.focus-now-card.is-break { border-color: var(--success); }
+
+.focus-now-clock {
+  font-family: var(--font-mono);
+  font-size: 40px;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: -0.02em;
+}
+
+.focus-now-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.focus-now-bar > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s linear;
+}
+
+.focus-now-card.is-break .focus-now-bar > div { background: var(--success); }
+
+.focus-now-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
 /* ==========================================================================
    Calendar View
    ========================================================================== */
