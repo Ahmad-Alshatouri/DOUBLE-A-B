@@ -1118,6 +1118,41 @@ input:focus, select:focus, textarea:focus {
   color: var(--text-muted);
 }
 
+.task-entry {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+}
+
+.task-entry > div { flex: 1; min-width: 0; }
+.task-entry label { display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 5px; }
+.task-entry button { flex: none; }
+.task-toolbar { font-size: 12.5px; }
+.task-toolbar input { width: min(100%, 220px); }
+.task-toolbar select { width: auto; }
+.task-board-hint, .task-feedback { margin: 0 0 8px; font-size: 12px; color: var(--text-muted); }
+.task-feedback { margin: 6px 0 0; }
+.task-feedback:empty { margin: 0; }
+.task-description { font-size: 12.5px; margin: 3px 0 6px; }
+.task-copy, .kanban-task-heading strong { min-width: 0; overflow-wrap: anywhere; }
+.task-label { overflow-wrap: anywhere; max-width: 100%; white-space: normal; }
+
+.subtasks-heading, .subtask-entry, .task-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.subtasks-heading { margin-bottom: 6px; }
+.subtasks-heading h4 { font-size: 13px; margin: 0; }
+.subtask-entry > input { min-width: 0; }
+.subtask-row { display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; margin: 0 0 6px; }
+.subtask-row input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
+.task-modal-actions { justify-content: flex-end; }
+
 .kanban-board {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1156,6 +1191,15 @@ input:focus, select:focus, textarea:focus {
   box-shadow: var(--shadow-sm);
 }
 
+.kanban-task-heading { display: flex; justify-content: space-between; gap: 6px; align-items: flex-start; }
+.kanban-task-heading strong { font-size: 13px; }
+.kanban-empty { padding: 18px 8px; }
+[data-task-drag][draggable="true"] { cursor: grab; }
+[data-task-drag].task-dragging { cursor: grabbing; opacity: 0.55; }
+.kanban-col.task-drop-target, .calendar-cell.task-drop-target { border-color: var(--accent); background: var(--accent-soft); }
+.kanban-card.task-drop-before { box-shadow: 0 -3px 0 var(--accent); }
+.task-row.task-overdue, .kanban-card.task-overdue, .calendar-agenda-task.task-overdue { border-left: 3px solid var(--danger); }
+
 .kanban-card-actions {
   display: flex;
   align-items: center;
@@ -1165,6 +1209,8 @@ input:focus, select:focus, textarea:focus {
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
+
+.kanban-card-actions select { width: auto; padding: 3px 6px; font-size: 11.5px; }
 
 /* ==========================================================================
    Notes View
@@ -1537,15 +1583,18 @@ input:focus, select:focus, textarea:focus {
 
 .calendar-layout {
   display: grid;
-  grid-template-columns: 1.45fr 1fr;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
+
+.calendar-grid-viewport { min-width: 0; overflow-x: auto; padding: 3px; }
 
 .calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
+  min-width: 430px;
 }
 
 .calendar-dow {
@@ -1557,6 +1606,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .calendar-cell {
+  min-width: 0;
   min-height: 78px;
   padding: 6px;
   border-radius: var(--radius-sm);
@@ -1597,6 +1647,11 @@ input:focus, select:focus, textarea:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
 
 .calendar-dot-chip {
@@ -1607,6 +1662,14 @@ input:focus, select:focus, textarea:focus {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.calendar-cell-items { display: grid; gap: 3px; min-width: 0; max-height: 60px; overflow-y: auto; scrollbar-width: thin; }
+.calendar-task-chip { border: 0; height: 17px; min-width: 0; text-align: left; }
+.calendar-task-chip:focus-visible { outline-offset: -2px; }
+.calendar-task-done { text-decoration: line-through; color: var(--text-muted); }
+.calendar-agenda-task { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; }
+.calendar-agenda-task > span { min-width: 0; overflow-wrap: anywhere; }
+.calendar-agenda-task .toolbar-group { flex: none; }
 
 /* ==========================================================================
    Files Vault View

@@ -24,8 +24,8 @@
       labelKey: "nav_tasks",
       sectionKey: "nav_sec_workspace",
       icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
-      count: (user, state) =>
-        state.tasks.filter((t) => Deskora.Store.canSeeItem(user, t) && t.status !== "done").length,
+      count: (user) => Deskora.Tasks.visible(user).filter(Deskora.Tasks.isOpen).length,
+      countLabel: "open tasks",
     },
     {
       key: "notes",
@@ -48,8 +48,11 @@
       icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`,
       count: (user, state) => {
         const today = Deskora.Store.toISODate(new Date());
-        return state.events.filter((e) => Deskora.Store.canSeeItem(user, e) && e.date >= today).length;
+        const events = state.events.filter((event) => Deskora.Store.canSeeItem(user, event) && event.date >= today);
+        const tasks = Deskora.Tasks.visible(user).filter((task) => Deskora.Tasks.isOpen(task) && Deskora.Tasks.isDateKey(task.dueDate) && task.dueDate >= today);
+        return events.length + tasks.length;
       },
+      countLabel: "upcoming events and task deadlines",
     },
     {
       key: "files",
@@ -215,7 +218,7 @@
                   ${item.icon}
                   <span>${escapeHtml(t(item.labelKey))}</span>
                 </span>
-                ${c !== null ? `<span class="nav-count">${c}</span>` : ""}
+                ${c !== null ? `<span class="nav-count"${item.countLabel ? ` aria-label="${c} ${item.countLabel}" title="${c} ${item.countLabel}"` : ""}>${c}</span>` : ""}
               </button>
             `;
           })
@@ -452,6 +455,22 @@
     }
   }
 
+  function refreshNavCounts(user) {
+    const state = Deskora.Store.getState();
+    for (const item of NAV_ITEMS) {
+      const badge = document.querySelector(`[data-nav="${item.key}"] .nav-count`);
+      if (!badge) continue;
+      const count = item.count(user, state);
+      if (badge.textContent === String(count)) continue;
+      badge.textContent = count;
+      if (item.countLabel) {
+        const label = `${count} ${item.countLabel}`;
+        badge.title = label;
+        badge.setAttribute("aria-label", label);
+      }
+    }
+  }
+
   function startBackgroundSync() {
     stopBackgroundSync();
     if (!Deskora.Store.isBackendMode()) return;
@@ -460,6 +479,8 @@
       try {
         await Deskora.Store.syncWorkspace();
         renderNotifications();
+        const user = Deskora.Auth.getCurrentUser();
+        if (user) refreshNavCounts(user);
       } catch (e) {}
     }, 8000);
   }

@@ -10,6 +10,10 @@
   - **Viewer**: Read-only observer — creation, editing, commenting, upload, and delete controls are automatically hidden in the UI and enforced (`403 Forbidden`) by the backend.
 - **Shared Tasks with Assignees, Comments & `@Mentions`**
   - Assign tasks to teammates, discuss in threaded comments, and type `@username` (e.g. `@alex`, `@sam`, `@jamie`) to notify teammates.
+- **Tasks & Calendar**
+  - Drag tasks between Kanban columns or reorder them within a column. Tasks support labels, checkable subtasks, overdue highlighting, and daily, weekly, monthly, or yearly repeats. Completing a recurring task creates its next occurrence with unchecked subtasks.
+  - The Calendar shows events and dated tasks. Drag editable tasks to reschedule them, or change the due date in the task editor. The sidebar counts open tasks and upcoming calendar items.
+  - Enter a phrase such as `Draft the release notes by Friday #work` and select **Review Task** to check the proposed fields. The editor's **Break Down Task** action suggests subtasks. Assistance uses an available on-device browser model with a local rules fallback.
 - **Activity Feed & Notifications**
   - Live workspace activity stream ([src/views/activity.js](src/views/activity.js)) and topbar notification bell with unread counts and direct task deep-links.
 - **Settings, Light/Dark Theme, Turkish/English (`TR`/`EN`) Toggle & Export/Import**

@@ -124,6 +124,45 @@ class DeskoraBackendTests(unittest.TestCase):
         )
         self.assertEqual(s_forbidden, 403)
 
+    def test_recurring_task_and_calendar_updates_in_shared_workspace(self) -> None:
+        member_token = self.login("sam@deskora.app", "member123")
+        viewer_token = self.login("jamie@deskora.app", "viewer123")
+        status, created = self.request("POST", "/api/tasks", {
+            "title": "Monthly review", "dueDate": "2028-01-31", "recurrence": "monthly",
+            "subtasks": [{"title": "Check the dashboard", "done": True}],
+            "tags": ["review", "Review"], "scope": "shared",
+        }, token=member_token)
+        self.assertEqual(status, 201)
+        task_path = f"/api/tasks/{created['id']}"
+        self.assertEqual(self.request("PATCH", task_path, {"dueDate": "2028-02-01"}, viewer_token)[0], 403)
+        self.assertEqual(self.request("PATCH", task_path, {
+            "status": "in_progress", "boardBeforeId": "tsk_1",
+        }, member_token)[0], 200)
+        self.assertEqual(self.request("PATCH", task_path, {"status": "done"}, member_token)[0], 200)
+        self.assertEqual(self.request("PATCH", task_path, {"status": "todo"}, member_token)[0], 200)
+        self.assertEqual(self.request("PATCH", task_path, {"status": "done"}, member_token)[0], 200)
+
+        _, workspace = self.request("GET", "/api/workspace", token=viewer_token)
+        matches = [task for task in workspace["tasks"] if task["title"] == "Monthly review"]
+        self.assertEqual(len(matches), 2)
+        first = next(task for task in matches if task["id"] == created["id"])
+        next_task = next(task for task in matches if task["id"] == first["nextOccurrenceId"])
+        self.assertEqual(next_task["dueDate"], "2028-02-29")
+        self.assertEqual(next_task["recurrenceDay"], 31)
+        self.assertEqual(next_task["ownerId"], first["ownerId"])
+        self.assertEqual(next_task["tags"], ["review"])
+        self.assertEqual(next_task["subtasks"], [{"title": "Check the dashboard", "done": False}])
+        self.assertEqual(next_task["comments"], [])
+        self.assertIsNotNone(first["completedAt"])
+
+        self.assertEqual(self.request("PATCH", f"/api/tasks/{next_task['id']}", {
+            "dueDate": "2028-03-06", "boardBeforeId": "tsk_2",
+        }, member_token)[0], 200)
+        _, workspace = self.request("GET", "/api/workspace", token=member_token)
+        tasks = {task["id"]: task for task in workspace["tasks"]}
+        self.assertEqual(tasks[next_task["id"]]["dueDate"], "2028-03-06")
+        self.assertLess(tasks[next_task["id"]]["boardOrder"], tasks["tsk_2"]["boardOrder"])
+
 
 if __name__ == "__main__":
     unittest.main()

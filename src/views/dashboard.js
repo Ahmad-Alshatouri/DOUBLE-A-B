@@ -8,16 +8,16 @@
   const Deskora = (global.Deskora = global.Deskora || {});
 
   function render(container, ctx) {
-    const { Store, Auth } = Deskora;
+    const { Store, Auth, Tasks } = Deskora;
     const state = Store.getState();
     const user = Auth.getCurrentUser();
+    const canWrite = Store.canWrite(user);
     const { escapeHtml, toISODate, formatDateShort, formatRelativeTime } = Store;
     const today = toISODate(new Date());
 
-    const visibleTasks = state.tasks.filter((t) => Store.canSeeItem(user, t));
-    const openTasks = visibleTasks.filter((t) => t.status !== "done");
+    const openTasks = Tasks.visible(user).filter(Tasks.isOpen);
     const dueTodayTasks = openTasks.filter((t) => t.dueDate === today);
-    const overdueTasks = openTasks.filter((t) => t.dueDate && t.dueDate < today);
+    const overdueTasks = openTasks.filter((task) => Tasks.isOverdue(task, today));
 
     const visibleNotes = state.notes.filter((n) => Store.canSeeItem(user, n));
     const { TodayTasks, UpcomingEvents, FocusNow } = Deskora.Widgets;
@@ -79,7 +79,7 @@
         <div style="display:flex; flex-direction:column; gap:16px;">
           ${TodayTasks.render(user, state)}
 
-          <div class="card">
+          ${canWrite ? `<div class="card">
             <div class="card-header">
               <h3 class="card-title">Quick Capture</h3>
               <span class="badge badge-subtle">Saves immediately</span>
@@ -111,7 +111,7 @@
                 <button type="submit" class="btn btn-primary btn-sm">Add to Workspace</button>
               </div>
             </form>
-          </div>
+          </div>` : ""}
         </div>
 
         <div style="display:flex; flex-direction:column; gap:16px;">
@@ -169,7 +169,7 @@
 
     const qcForm = document.getElementById("dash-quick-capture");
     if (qcForm) {
-      qcForm.addEventListener("submit", (e) => {
+      qcForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         const type = document.getElementById("qc-type").value;
         const sel = document.getElementById("qc-priority").value;
@@ -177,43 +177,31 @@
         if (!title) return;
         const now = new Date().toISOString();
 
-        if (type === "task") {
-          state.tasks.unshift({
-            id: Store.uid("tsk"),
-            title,
-            description: "",
-            status: "todo",
-            priority: sel,
-            dueDate: today,
-            tags: ["quick"],
-            scope: "personal",
-            ownerId: user.id,
-            assigneeId: user.id,
-            createdAt: now,
-            updatedAt: now,
-          });
-          Store.logAudit("TASK_CREATED", title);
-          Store.showToast("Task added to Today's list", "success");
-        } else {
-          const folderMap = { medium: "Personal", high: "Work", urgent: "Ideas", low: "Personal" };
-          const noteId = Store.uid("nte");
-          state.notes.unshift({
-            id: noteId,
-            title,
-            folder: folderMap[sel] || "Personal",
-            pinned: false,
-            scope: "personal",
-            ownerId: user.id,
-            tags: ["quick-note"],
-            content: `# ${title}\n\nCaptured on ${today}.`,
-            createdAt: now,
-            updatedAt: now,
-          });
-          Store.logAudit("NOTE_CREATED", title);
-          Store.showToast("Quick note saved", "success");
+        const submit = qcForm.querySelector('[type="submit"]');
+        if (submit.disabled) return;
+        submit.disabled = true;
+        try {
+          if (type === "task") {
+            await Tasks.create({ title, priority: sel, dueDate: today, tags: ["quick"], scope: "personal" });
+            Store.showToast("Task added to Today's list", "success");
+          } else {
+            const folderMap = { medium: "Personal", high: "Work", urgent: "Ideas", low: "Personal" };
+            const note = { title, folder: folderMap[sel] || "Personal", scope: "personal", tags: ["quick-note"], content: `# ${title}\n\nCaptured on ${today}.` };
+            if (Store.isBackendMode()) await Store.api("POST", "/api/notes", note);
+            else {
+              const local = Store.ensureLocalFallback();
+              local.notes.unshift({ ...note, id: Store.uid("nte"), ownerId: user.id, pinned: false, createdAt: now, updatedAt: now });
+              if (!Store.saveLocalFallback(local)) throw new Error("Deskora could not save the note to browser storage.");
+            }
+            await Store.syncWorkspace();
+            Store.showToast("Quick note saved", "success");
+          }
+          ctx.rerender();
+        } catch (error) {
+          Store.showToast(error.message, "danger");
+        } finally {
+          submit.disabled = false;
         }
-        Store.saveState();
-        ctx.rerender();
       });
     }
   }
@@ -223,8 +211,6 @@
     title: "Dashboard",
     subtitle: "Command center & daily overview",
     render,
-    getTopbarActions: (ctx) => [
-      { label: "+ New Task", variant: "btn-primary", onClick: () => Deskora.Views.Tasks.openTaskModal(null, ctx) },
-    ],
+    getTopbarActions: (ctx) => Deskora.Views.Tasks.getTopbarActions(ctx),
   };
 })(window);

@@ -97,22 +97,24 @@
   }
 
   function bind(container, ctx) {
-    const { Store, Auth } = Deskora;
+    const { Store, Auth, Tasks } = Deskora;
     const user = Auth.getCurrentUser();
     const state = Store.getState();
 
     container.querySelectorAll("[data-today-toggle]").forEach((cb) => {
-      cb.addEventListener("change", () => {
+      cb.addEventListener("change", async () => {
         const task = state.tasks.find((t) => t.id === cb.getAttribute("data-today-toggle"));
         if (!task || !Store.canEditItem(user, task)) return;
-        const now = new Date().toISOString();
-        task.status = cb.checked ? "done" : "todo";
-        task.updatedAt = now;
-        // completedAt is requested from the shared schema (charts / weekly review need it)
-        task.completedAt = cb.checked ? now : null;
-        Store.saveState();
-        Store.showToast(`Marked "${task.title}" as done`, "success");
-        ctx.rerender();
+        cb.disabled = true;
+        try {
+          const updated = await Tasks.update(task.id, { status: cb.checked ? "done" : "todo" });
+          Store.showToast(`Marked "${task.title}" as ${Tasks.statusLabel(updated.status)}`, "success");
+          ctx.rerender();
+        } catch (error) {
+          cb.checked = !cb.checked;
+          cb.disabled = false;
+          Store.showToast(error.message, "danger");
+        }
       });
     });
 

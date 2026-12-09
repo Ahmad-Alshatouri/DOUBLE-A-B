@@ -68,6 +68,19 @@ def init_db(db_path: Path | str | None = None, seed: bool = True) -> None:
     try:
         schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
         conn.executescript(schema_sql)
+        conn.execute("BEGIN IMMEDIATE")
+        task_columns = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
+        task_additions = {
+            "subtasks_json": "TEXT NOT NULL DEFAULT '[]'",
+            "recurrence": "TEXT NOT NULL DEFAULT 'none'",
+            "recurrence_day": "INTEGER NOT NULL DEFAULT 0",
+            "next_occurrence_id": "TEXT NOT NULL DEFAULT ''",
+            "board_order": "INTEGER",
+            "completed_at": "TEXT",
+        }
+        for name, definition in task_additions.items():
+            if name not in task_columns:
+                conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
         if seed:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
             if row["cnt"] == 0:

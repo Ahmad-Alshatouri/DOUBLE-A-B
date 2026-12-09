@@ -221,7 +221,10 @@
   function saveLocalFallback(data) {
     try {
       global.localStorage.setItem(LOCAL_KEY, JSON.stringify(data));
-    } catch (e) {}
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   async function syncWorkspace() {

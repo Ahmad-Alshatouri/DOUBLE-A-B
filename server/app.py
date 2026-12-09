@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import calendar
 import hashlib
 import hmac
 import json
@@ -11,6 +12,7 @@ import os
 import re
 import secrets
 import sys
+from datetime import date, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -112,6 +114,116 @@ def can_delete_item(user: dict[str, Any], scope: str, owner_id: str) -> bool:
     return owner_id == user["id"]
 
 
+def task_date(value: Any) -> date | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.isoformat() == value else None
+
+
+def task_labels(value: Any) -> list[str]:
+    labels = []
+    seen = set()
+    if isinstance(value, list):
+        for item in value:
+            label = item.strip() if isinstance(item, str) else ""
+            if label and label.casefold() not in seen:
+                labels.append(label)
+                seen.add(label.casefold())
+    return labels
+
+
+def task_subtasks(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    result = []
+    for item in value:
+        if isinstance(item, str):
+            item = {"title": item}
+        if isinstance(item, dict) and isinstance(item.get("title"), str) and item["title"].strip():
+            result.append({"title": item["title"].strip(), "done": item.get("done") is True})
+    return result
+
+
+def update_task_schedule(task: dict[str, Any], body: dict[str, Any]) -> None:
+    due = task_date(body.get("dueDate", task.get("due_date")))
+    due_date = due.isoformat() if due else ""
+    repeat = body.get("recurrence", task.get("recurrence", "none"))
+    if repeat not in ("daily", "weekly", "monthly", "yearly"):
+        repeat = "none"
+    if due_date != task.get("due_date") or repeat != task.get("recurrence"):
+        task["recurrence_day"] = due.day if due else 0
+    task["due_date"] = due_date
+    task["recurrence"] = repeat
+    if "subtasks" in body:
+        task["subtasks_json"] = json.dumps(task_subtasks(body["subtasks"]))
+
+
+def insert_task(conn, task: dict[str, Any]) -> None:
+    conn.execute(
+        """
+        INSERT INTO tasks (id, title, description, status, priority, due_date, tags_json, scope,
+                           owner_id, assignee_id, created_at, updated_at, subtasks_json,
+                           recurrence, recurrence_day, completed_at)
+        VALUES (:id, :title, :description, :status, :priority, :due_date, :tags_json, :scope,
+                :owner_id, :assignee_id, :created_at, :updated_at, :subtasks_json,
+                :recurrence, :recurrence_day, :completed_at)
+        """,
+        task,
+    )
+
+
+def add_next_occurrence(conn, task: dict[str, Any], previous_status: str, completion: Any) -> None:
+    repeat = task["recurrence"]
+    if previous_status == "done" or task["status"] != "done" or repeat == "none" or task.get("next_occurrence_id"):
+        return
+    current = task_date(task["due_date"]) or task_date(completion) or date.fromisoformat(db.iso_day())
+    anchor = task["recurrence_day"] or current.day
+    try:
+        if repeat in ("daily", "weekly"):
+            next_date = current + timedelta(days=1 if repeat == "daily" else 7)
+        else:
+            months = current.year * 12 + current.month - 1 + (12 if repeat == "yearly" else 1)
+            year, month = divmod(months, 12)
+            month += 1
+            next_date = date(year, month, min(anchor, calendar.monthrange(year, month)[1]))
+    except (ValueError, OverflowError):
+        return
+    successor = {
+        **task,
+        "id": db.uid("tsk"),
+        "status": "todo",
+        "due_date": next_date.isoformat(),
+        "recurrence_day": anchor,
+        "subtasks_json": json.dumps([
+            {"title": subtask["title"], "done": False}
+            for subtask in json.loads(task["subtasks_json"])
+        ]),
+        "created_at": task["updated_at"],
+        "completed_at": None,
+    }
+    insert_task(conn, successor)
+    conn.execute("UPDATE tasks SET next_occurrence_id = ? WHERE id = ?", (successor["id"], task["id"]))
+
+
+def reorder_task(conn, user: dict[str, Any], task: dict[str, Any], before: Any) -> None:
+    rows = conn.execute(
+        """SELECT id, scope, owner_id, assignee_id FROM tasks WHERE status = ? AND id != ?
+           ORDER BY board_order IS NULL, board_order, updated_at DESC, id""",
+        (task["status"], task["id"]),
+    ).fetchall()
+    ids = [row["id"] for row in rows]
+    insertion = next((
+        index for index, row in enumerate(rows)
+        if row["id"] == before and can_see(user, row["scope"], row["owner_id"], row["assignee_id"])
+    ), len(ids))
+    ids.insert(insertion, task["id"])
+    conn.executemany("UPDATE tasks SET board_order = ? WHERE id = ?", enumerate(ids, 1))
+
+
 def record_activity(
     conn,
     actor: dict[str, Any],
@@ -200,6 +312,12 @@ def build_workspace_payload(conn, current_user: dict[str, Any]) -> dict[str, Any
                     "priority": t["priority"],
                     "dueDate": t["due_date"],
                     "tags": json.loads(t["tags_json"] or "[]"),
+                    "subtasks": json.loads(t["subtasks_json"] or "[]"),
+                    "recurrence": t["recurrence"],
+                    "recurrenceDay": t["recurrence_day"],
+                    "nextOccurrenceId": t["next_occurrence_id"],
+                    "boardOrder": t["board_order"],
+                    "completedAt": t["completed_at"],
                     "scope": t["scope"],
                     "ownerId": t["owner_id"],
                     "assigneeId": t["assignee_id"],
@@ -592,29 +710,25 @@ class DeskoraHandler(BaseHTTPRequestHandler):
             scope = body.get("scope", "shared")
             if scope not in ("personal", "shared"):
                 scope = "shared"
-            assignee_id = body.get("assigneeId") or user["id"]
-            tags = body.get("tags") if isinstance(body.get("tags"), list) else []
-
-            conn.execute(
-                """
-                INSERT INTO tasks (id, title, description, status, priority, due_date, tags_json, scope, owner_id, assignee_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    tid,
-                    title,
-                    str(body.get("description", "")).strip(),
-                    status,
-                    priority,
-                    str(body.get("dueDate", "")).strip(),
-                    json.dumps(tags),
-                    scope,
-                    user["id"],
-                    assignee_id,
-                    now,
-                    now,
-                ),
-            )
+            assignee_id = body.get("assigneeId", user["id"]) or None
+            task = {
+                "id": tid,
+                "title": title,
+                "description": str(body.get("description", "")).strip(),
+                "status": status,
+                "priority": priority,
+                "tags_json": json.dumps(task_labels(body.get("tags"))),
+                "scope": scope,
+                "owner_id": user["id"],
+                "assignee_id": assignee_id,
+                "created_at": now,
+                "updated_at": now,
+                "subtasks_json": "[]",
+                "completed_at": now if status == "done" else None,
+            }
+            update_task_schedule(task, body)
+            insert_task(conn, task)
+            add_next_occurrence(conn, task, "todo", body.get("completionDate"))
             record_activity(conn, user, "TASK_CREATED", "task", tid, title)
             if assignee_id and assignee_id != user["id"]:
                 create_notification(
@@ -634,6 +748,9 @@ class DeskoraHandler(BaseHTTPRequestHandler):
         m_task = re.fullmatch(r"/api/tasks/([^/]+)", path)
         if m_task:
             tid = m_task.group(1)
+            if method == "PATCH":
+                # Check and complete the current occurrence in the same write transaction.
+                conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone()
             if not row:
                 self.send_json(HTTPStatus.NOT_FOUND, {"error": "Task not found"})
@@ -642,24 +759,48 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                 if not can_edit_item(user, row["scope"], row["owner_id"], row["assignee_id"]):
                     self.send_json(HTTPStatus.FORBIDDEN, {"error": "No permission to edit this task"})
                     return
+                task = dict(row)
                 title = str(body.get("title", row["title"])).strip() or row["title"]
-                desc = str(body.get("description", row["description"])).strip()
                 status = body.get("status", row["status"])
+                if status not in ("todo", "in_progress", "done"):
+                    raise ValueError("Invalid task status")
                 priority = body.get("priority", row["priority"])
-                due_date = str(body.get("dueDate", row["due_date"])).strip()
+                if priority not in ("low", "medium", "high", "urgent"):
+                    raise ValueError("Invalid task priority")
                 scope = body.get("scope", row["scope"])
-                assignee_id = body.get("assigneeId", row["assignee_id"])
-                tags = body.get("tags") if isinstance(body.get("tags"), list) else json.loads(row["tags_json"])
+                if scope not in ("personal", "shared"):
+                    raise ValueError("Invalid task scope")
+                assignee_id = body.get("assigneeId", row["assignee_id"]) or None
                 now = db.utc_now_iso()
+                task.update(
+                    title=title,
+                    description=str(body.get("description", row["description"])).strip(),
+                    status=status,
+                    priority=priority,
+                    scope=scope,
+                    assignee_id=assignee_id,
+                    updated_at=now,
+                    board_order=row["board_order"] if status == row["status"] else None,
+                    completed_at=(row["completed_at"] or now) if status == "done" else None,
+                )
+                if "tags" in body:
+                    task["tags_json"] = json.dumps(task_labels(body["tags"]))
+                update_task_schedule(task, body)
 
                 conn.execute(
                     """
                     UPDATE tasks
-                    SET title=?, description=?, status=?, priority=?, due_date=?, tags_json=?, scope=?, assignee_id=?, updated_at=?
-                    WHERE id=?
+                    SET title=:title, description=:description, status=:status, priority=:priority,
+                        due_date=:due_date, tags_json=:tags_json, scope=:scope, assignee_id=:assignee_id,
+                        updated_at=:updated_at, subtasks_json=:subtasks_json, recurrence=:recurrence,
+                        recurrence_day=:recurrence_day, board_order=:board_order, completed_at=:completed_at
+                    WHERE id=:id
                     """,
-                    (title, desc, status, priority, due_date, json.dumps(tags), scope, assignee_id, now, tid),
+                    task,
                 )
+                if "boardBeforeId" in body:
+                    reorder_task(conn, user, task, body["boardBeforeId"])
+                add_next_occurrence(conn, task, row["status"], body.get("completionDate"))
                 if assignee_id and assignee_id != row["assignee_id"] and assignee_id != user["id"]:
                     create_notification(
                         conn,
@@ -1128,6 +1269,22 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                         t.get("assigneeId") if conn.execute("SELECT 1 FROM users WHERE id=?", (t.get("assigneeId"),)).fetchone() else user["id"],
                         t.get("createdAt", db.utc_now_iso()),
                         t.get("updatedAt", db.utc_now_iso()),
+                    ),
+                )
+                schedule = {"subtasks_json": "[]", "recurrence_day": 0}
+                update_task_schedule(schedule, t)
+                anchor = t.get("recurrenceDay")
+                if type(anchor) is int and 1 <= anchor <= 31:
+                    schedule["recurrence_day"] = anchor
+                conn.execute(
+                    """UPDATE tasks SET subtasks_json=?, recurrence=?, recurrence_day=?,
+                              next_occurrence_id=?, board_order=?, completed_at=? WHERE id=?""",
+                    (
+                        schedule["subtasks_json"], schedule["recurrence"], schedule["recurrence_day"],
+                        t.get("nextOccurrenceId") if isinstance(t.get("nextOccurrenceId"), str) else "",
+                        t.get("boardOrder") if type(t.get("boardOrder")) is int else None,
+                        t.get("completedAt") if isinstance(t.get("completedAt"), str) else None,
+                        t["id"],
                     ),
                 )
             for n in body.get("notes", []):
