@@ -1,3 +1,6 @@
+Team: TeamName
+## Muhammed ALTHIAB 
+person 3 . Dashboard widgets + Focus timer 
 # Deskora (v1)
 
 **Deskora** is a shared multi-user desktop productivity hub powered by a zero-dependency Python 3 + SQLite backend (`server/app.py`) and a bilingual (`EN` / `TR`), themed (`Light` / `Dark`) web interface.
