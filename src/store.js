@@ -180,12 +180,33 @@
     return (h >>> 0).toString(16).padStart(8, "0");
   }
 
+  function addNewYearEvents(workspace) {
+    if (workspace.newYearEventsAdded || !Array.isArray(workspace.events)) return false;
+    const owner = workspace.users.find((user) => user.id === "usr_admin_alex");
+    if (!owner) return false;
+
+    const defaults = [
+      { id: "evt_new_year_eve_2026", title: "Last Day of the Year 🎉", date: "2026-12-31" },
+      { id: "evt_new_year_day_2027", title: "First Day of the Year — Holiday 🎊", date: "2027-01-01" },
+    ];
+    const createdAt = new Date().toISOString();
+    for (const event of defaults) {
+      if (workspace.events.some((entry) => entry.id === event.id || (entry.title === event.title && entry.date === event.date))) continue;
+      workspace.events.push({ ...event, startTime: "", endTime: "", category: "personal", notes: "", scope: "shared", ownerId: owner.id, createdAt });
+    }
+    workspace.newYearEventsAdded = true;
+    return true;
+  }
+
   function ensureLocalFallback() {
     try {
       const raw = global.localStorage.getItem(LOCAL_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.users)) return parsed;
+        if (parsed && Array.isArray(parsed.users)) {
+          if (addNewYearEvents(parsed)) saveLocalFallback(parsed);
+          return parsed;
+        }
       }
     } catch (e) {}
 
@@ -212,9 +233,8 @@
       notifications: [],
       activityFeed: [],
     };
-    try {
-      global.localStorage.setItem(LOCAL_KEY, JSON.stringify(seeded));
-    } catch (e) {}
+    addNewYearEvents(seeded);
+    saveLocalFallback(seeded);
     return seeded;
   }
 

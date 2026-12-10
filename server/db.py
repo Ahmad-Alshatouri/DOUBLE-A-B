@@ -15,6 +15,10 @@ from typing import Any
 BASE_DIR = Path(__file__).resolve().parent
 SCHEMA_PATH = BASE_DIR / "schema.sql"
 DEFAULT_DB_PATH = Path(os.environ.get("DESKORA_DB_PATH", str(BASE_DIR / "deskora.db")))
+NEW_YEAR_EVENTS = (
+    ("evt_new_year_eve_2026", "Last Day of the Year 🎉", "2026-12-31"),
+    ("evt_new_year_day_2027", "First Day of the Year — Holiday 🎊", "2027-01-01"),
+)
 
 
 def utc_now_iso() -> str:
@@ -63,6 +67,19 @@ def get_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def add_new_year_events(conn: sqlite3.Connection, owner_id: str) -> None:
+    now = utc_now_iso()
+    for event_id, title, day in NEW_YEAR_EVENTS:
+        conn.execute(
+            """
+            INSERT INTO events (id, title, date, start_time, end_time, category, notes, scope, owner_id, created_at)
+            SELECT ?, ?, ?, '', '', 'personal', '', 'shared', ?, ?
+            WHERE NOT EXISTS (SELECT 1 FROM events WHERE id = ? OR (title = ? AND date = ?))
+            """,
+            (event_id, title, day, owner_id, now, event_id, title, day),
+        )
+
+
 def init_db(db_path: Path | str | None = None, seed: bool = True) -> None:
     conn = get_connection(db_path)
     try:
@@ -83,8 +100,15 @@ def init_db(db_path: Path | str | None = None, seed: bool = True) -> None:
                 conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
         if seed:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
             if row["cnt"] == 0:
                 seed_demo_data(conn)
+            elif version < 1:
+                owner = conn.execute("SELECT id FROM users WHERE id = 'usr_admin_alex'").fetchone()
+                if owner:
+                    add_new_year_events(conn, owner["id"])
+            if version < 1:
+                conn.execute("PRAGMA user_version = 1")
         conn.commit()
     finally:
         conn.close()
@@ -321,6 +345,7 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
         """,
         events,
     )
+    add_new_year_events(conn, admin_id)
 
     files = [
         (
