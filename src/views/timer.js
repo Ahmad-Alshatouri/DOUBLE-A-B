@@ -284,13 +284,18 @@
     refreshUI(true);
   }
 
-  function startForTask(taskId) {
+  function startForTask(taskId, { duration } = {}) {
+    if (duration && hasProgress()) {
+      Deskora.Store.showToast("Finish or reset your current timer before starting a planned focus block.", "info");
+      Deskora.App?.navigate("timer");
+      return;
+    }
     if (timerState.running) {
       timerState.linkedTaskId = taskId || "";
       persist();
       Deskora.Store.showToast("Timer already running. Linked it to this task.", "info");
     } else {
-      if (!isFocusMode(timerState.modeId) || hasProgress()) applyMode("pomodoro");
+      if (duration || !isFocusMode(timerState.modeId) || hasProgress()) applyMode("pomodoro", duration);
       timerState.linkedTaskId = taskId || "";
       start();
     }

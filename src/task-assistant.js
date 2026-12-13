@@ -207,7 +207,7 @@
 
   const SUBTASK_SCHEMA = { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 5 };
 
-  async function promptOnDevice(instruction, input, schema) {
+  async function promptOnDevice(instruction, input, schema, timeoutMs = 4500) {
     const model = globalThis.LanguageModel;
     if (!model) return null;
 
@@ -215,21 +215,40 @@
       expectedInputs: [{ type: 'text', languages: ['en'] }],
       expectedOutputs: [{ type: 'text', languages: ['en'] }],
     };
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer;
     let session;
-    try {
-      if (await model.availability(options) !== 'available') return null;
-      const signal = AbortSignal.timeout(4500);
-      session = await model.create({
+
+    async function request() {
+      if (await model.availability(options) !== 'available' || signal.aborted) return null;
+      const created = await model.create({
         ...options,
         signal,
         initialPrompts: [{ role: 'system', content: instruction }],
       });
+      if (signal.aborted) {
+        created.destroy();
+        return null;
+      }
+      session = created;
       const result = await session.prompt(input, { responseConstraint: schema, signal });
       return JSON.parse(result);
+    }
+
+    try {
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => {
+          resolve(null);
+          controller.abort();
+        }, timeoutMs);
+      });
+      return await Promise.race([request(), deadline]);
     } catch {
       return null;
     } finally {
-      session?.destroy();
+      clearTimeout(timer);
+      try { session?.destroy(); } catch {}
     }
   }
 
@@ -339,5 +358,5 @@
     return uniqueText(localBreakdown(title, description), 5, 140, [title, ...existing]);
   }
 
-  global.Deskora.TaskAssistant = { parseTaskInput, interpretTask, suggestSubtasks };
+  global.Deskora.TaskAssistant = { parseTaskInput, interpretTask, suggestSubtasks, promptOnDevice };
 })(window);

@@ -20,7 +20,7 @@
     const overdueTasks = openTasks.filter((task) => Tasks.isOverdue(task, today));
 
     const visibleNotes = state.notes.filter((n) => Store.canSeeItem(user, n));
-    const { TodayTasks, UpcomingEvents, FocusNow } = Deskora.Widgets;
+    const { DayPlan, TodayTasks, UpcomingEvents, FocusNow } = Deskora.Widgets;
     const visibleEvents = UpcomingEvents.getUpcomingEvents(user, state).map((i) => i.event);
 
     const visibleFiles = state.files.filter((f) => Store.canSeeItem(user, f));
@@ -77,6 +77,7 @@
 
       <div class="dashboard-grid">
         <div style="display:flex; flex-direction:column; gap:16px;">
+          ${DayPlan.render()}
           ${TodayTasks.render(user, state)}
 
           ${canWrite ? `<div class="card">
@@ -163,6 +164,7 @@
       });
     });
 
+    DayPlan.bind(container);
     TodayTasks.bind(container, ctx);
     UpcomingEvents.bind(container, ctx);
     FocusNow.bind(container, ctx);
