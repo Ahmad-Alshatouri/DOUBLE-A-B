@@ -6,7 +6,141 @@
   const { Auth, Store, Tasks, TaskAssistant, I18n } = Deskora;
   const { escapeHtml, formatDateShort } = Store;
   const t = I18n.t;
-  const uiState = { mode: "list", search: "", priorityFilter: "all", scopeFilter: "all", assigneeFilter: "all" };
+  const uiState = { mode: "list", search: "", priorityFilter: "all", scopeFilter: "all", assigneeFilter: "all", attachmentsOnly: false };
+
+  function getResolvedAttachments(task, user) {
+    const state = Store.getState();
+    const noteIds = Array.isArray(task.linkedNoteIds) ? task.linkedNoteIds : [];
+    const fileIds = Array.isArray(task.linkedFileIds) ? task.linkedFileIds : [];
+    return {
+      notes: noteIds.map((id) => state.notes.find((n) => n.id === id)).filter((n) => n && Store.canSeeItem(user, n)),
+      files: fileIds.map((id) => state.files.find((f) => f.id === id)).filter((f) => f && Store.canSeeItem(user, f)),
+    };
+  }
+
+  function renderAttachmentChipsHtml(task, user) {
+    const { notes, files } = getResolvedAttachments(task, user);
+    if (!notes.length && !files.length) return "";
+    return `<div class="task-attachments">
+      ${notes.map((n) => `<button type="button" class="attachment-chip attachment-note" data-open-note="${escapeHtml(n.id)}" title="Preview note: ${escapeHtml(n.title)}"><span>📝</span><span class="attachment-chip-text">${escapeHtml(n.title || "Untitled")}</span></button>`).join("")}
+      ${files.map((f) => `<button type="button" class="attachment-chip attachment-file" data-open-file="${escapeHtml(f.id)}" title="Preview file: ${escapeHtml(f.name)}"><span>📎</span><span class="attachment-chip-text">${escapeHtml(f.name)}</span></button>`).join("")}
+    </div>`;
+  }
+
+  function bindAttachmentChipClicks(root, ctx) {
+    const state = Store.getState();
+    root.querySelectorAll("[data-open-note]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        if (Deskora.Views.Notes?.openNotePreviewModal) Deskora.Views.Notes.openNotePreviewModal(btn.dataset.openNote, ctx);
+      };
+    });
+    root.querySelectorAll("[data-open-file]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const file = state.files.find((f) => f.id === btn.dataset.openFile);
+        if (file && Deskora.Views.Files?.openPreviewModal) Deskora.Views.Files.openPreviewModal(file, ctx);
+      };
+    });
+  }
+
+  function renderAttachmentPickerSection(selectedNoteIds, selectedFileIds, user, filterQuery) {
+    const state = Store.getState();
+    const q = (filterQuery || "").trim().toLowerCase();
+    const visibleNotes = state.notes
+      .filter((n) => Store.canSeeItem(user, n) && (!q || `${n.title} ${n.folder} ${(n.tags || []).join(" ")}`.toLowerCase().includes(q)))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+    const visibleFiles = state.files
+      .filter((f) => Store.canSeeItem(user, f) && (!q || `${f.name} ${f.folder} ${(f.tags || []).join(" ")}`.toLowerCase().includes(q)))
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt.localeCompare(a.updatedAt));
+
+    return `<div class="attach-picker-grid">
+      <div class="attach-picker-col">
+        <div class="attach-picker-head">Notes (${selectedNoteIds.size} selected)</div>
+        <div class="picker-list compact">
+          ${visibleNotes.length === 0 ? `<div class="text-muted" style="font-size:12px; padding:10px;">No matching notes</div>` : visibleNotes.map((n) => `<label class="picker-row"><input type="checkbox" data-pick-note="${escapeHtml(n.id)}" ${selectedNoteIds.has(n.id) ? "checked" : ""} /><div style="min-width:0; flex:1;"><div style="font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${n.pinned ? "📌 " : ""}${escapeHtml(n.title)}</div><div class="text-muted" style="font-size:11px;">${escapeHtml(n.folder)}</div></div></label>`).join("")}
+        </div>
+      </div>
+      <div class="attach-picker-col">
+        <div class="attach-picker-head">File Vault (${selectedFileIds.size} selected)</div>
+        <div class="picker-list compact">
+          ${visibleFiles.length === 0 ? `<div class="text-muted" style="font-size:12px; padding:10px;">No matching files</div>` : visibleFiles.map((f) => `<label class="picker-row"><input type="checkbox" data-pick-file="${escapeHtml(f.id)}" ${selectedFileIds.has(f.id) ? "checked" : ""} /><div style="min-width:0; flex:1;"><div style="font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(f.name)}</div><div class="text-muted" style="font-size:11px;">${escapeHtml(f.folder)} · ${escapeHtml(Store.formatBytes(f.size))}</div></div></label>`).join("")}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function openAttachModal(taskId, ctx) {
+    const user = Auth.getCurrentUser();
+    const task = Tasks.visible(user).find((entry) => entry.id === taskId);
+    if (!task || !Store.canEditItem(user, task)) {
+      Store.showToast("Read-only: you cannot modify attachments on this task.", "warning");
+      return;
+    }
+    const selectedNoteIds = new Set(Array.isArray(task.linkedNoteIds) ? task.linkedNoteIds : []);
+    const selectedFileIds = new Set(Array.isArray(task.linkedFileIds) ? task.linkedFileIds : []);
+    let filterQuery = "";
+
+    function renderModal(bodyEl) {
+      bodyEl.innerHTML = `
+        <div style="margin-bottom:10px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <input id="att-search" type="search" value="${escapeHtml(filterQuery)}" placeholder="Filter notes or files..." style="flex:1; min-width:180px;" />
+          <input id="att-upload-inp" type="file" multiple class="hidden" />
+          <button type="button" class="btn btn-sm" id="att-upload-btn">+ Upload File &amp; Attach</button>
+        </div>
+        <div id="att-picker-wrap">${renderAttachmentPickerSection(selectedNoteIds, selectedFileIds, user, filterQuery)}</div>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+          <button type="button" class="btn btn-sm" id="att-cancel">Cancel</button>
+          <button type="button" class="btn btn-sm btn-primary" id="att-save">Save Attachments (${selectedNoteIds.size + selectedFileIds.size})</button>
+        </div>`;
+      const pickerWrap = bodyEl.querySelector("#att-picker-wrap");
+      const saveBtn = bodyEl.querySelector("#att-save");
+      const bindBoxes = () => {
+        pickerWrap.querySelectorAll("[data-pick-note]").forEach((cb) => {
+          cb.onchange = () => {
+            if (cb.checked) selectedNoteIds.add(cb.dataset.pickNote); else selectedNoteIds.delete(cb.dataset.pickNote);
+            saveBtn.textContent = `Save Attachments (${selectedNoteIds.size + selectedFileIds.size})`;
+          };
+        });
+        pickerWrap.querySelectorAll("[data-pick-file]").forEach((cb) => {
+          cb.onchange = () => {
+            if (cb.checked) selectedFileIds.add(cb.dataset.pickFile); else selectedFileIds.delete(cb.dataset.pickFile);
+            saveBtn.textContent = `Save Attachments (${selectedNoteIds.size + selectedFileIds.size})`;
+          };
+        });
+      };
+      bindBoxes();
+      bodyEl.querySelector("#att-search").oninput = (e) => {
+        filterQuery = e.target.value;
+        pickerWrap.innerHTML = renderAttachmentPickerSection(selectedNoteIds, selectedFileIds, user, filterQuery);
+        bindBoxes();
+      };
+      const uploadInp = bodyEl.querySelector("#att-upload-inp");
+      bodyEl.querySelector("#att-upload-btn").onclick = () => uploadInp.click();
+      uploadInp.onchange = (e) => {
+        Deskora.Views.Files?.uploadFilesToVault?.(e.target.files, { scope: task.scope || "shared" }, (uploaded) => {
+          (uploaded || []).forEach((f) => selectedFileIds.add(f.id));
+          pickerWrap.innerHTML = renderAttachmentPickerSection(selectedNoteIds, selectedFileIds, user, filterQuery);
+          bindBoxes();
+          saveBtn.textContent = `Save Attachments (${selectedNoteIds.size + selectedFileIds.size})`;
+        });
+      };
+      bodyEl.querySelector("#att-cancel").onclick = Store.closeModal;
+      saveBtn.onclick = async () => {
+        saveBtn.disabled = true;
+        try {
+          await Tasks.update(task.id, { linkedNoteIds: Array.from(selectedNoteIds), linkedFileIds: Array.from(selectedFileIds) });
+          Store.closeModal();
+          Store.showToast("Task attachments updated", "success");
+          ctx.rerender();
+        } catch (err) {
+          Store.showToast(err.message, "danger");
+          saveBtn.disabled = false;
+        }
+      };
+    }
+    Store.openModal(`Attachments · ${task.title}`, `<div></div>`, renderModal, { wide: true });
+  }
 
   function statusOptions(selected) {
     return options(Object.keys(Tasks.statusLabels).map((status) => [status, Tasks.statusLabel(status)]), selected);
@@ -95,6 +229,9 @@
     }
 
     const task = existing || draft;
+    const selectedNoteIds = new Set(Array.isArray(task.linkedNoteIds) ? task.linkedNoteIds : []);
+    const selectedFileIds = new Set(Array.isArray(task.linkedFileIds) ? task.linkedFileIds : []);
+    let attachQuery = "";
     const dueDate = existing ? existing.dueDate : draft.dueDate ?? Store.toISODate(new Date());
     const assignees = Store.getState().users.filter((candidate) => candidate.active || candidate.id === task.assigneeId);
     const assigneeOptions = [["", "Unassigned"], ...assignees.map((candidate) => [candidate.id, `${candidate.name} (@${candidate.username || ""} · ${Auth.getRoleLabel(candidate.role)})`])];
@@ -144,6 +281,17 @@
             <button type="button" class="btn btn-sm" id="tm-subtask-add">Add</button>
           </div>
           <p id="tm-breakdown-message" class="task-feedback" role="status"></p>
+        </div>
+        <div class="form-group">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+            <label style="margin:0;">Attachments (Notes &amp; Vault Files)</label>
+            <div class="toolbar-group">
+              <input id="tm-att-search" type="search" placeholder="Filter notes/files..." style="width:165px; padding:4px 8px; font-size:12px;" />
+              <input id="tm-att-upload-inp" type="file" multiple class="hidden" />
+              <button type="button" class="btn btn-xs" id="tm-att-upload-btn">+ Upload &amp; Attach</button>
+            </div>
+          </div>
+          <div id="tm-att-picker">${renderAttachmentPickerSection(selectedNoteIds, selectedFileIds, user, attachQuery)}</div>
         </div>
         <div class="task-modal-actions">
           <button type="button" class="btn" id="tm-cancel">${escapeHtml(t("cancel"))}</button>
@@ -225,6 +373,31 @@
 
       field("cancel").onclick = Store.closeModal;
       field("title").focus();
+      const attPicker = field("att-picker");
+      const bindAttPicker = () => {
+        attPicker.querySelectorAll("[data-pick-note]").forEach((cb) => {
+          cb.onchange = () => { if (cb.checked) selectedNoteIds.add(cb.dataset.pickNote); else selectedNoteIds.delete(cb.dataset.pickNote); };
+        });
+        attPicker.querySelectorAll("[data-pick-file]").forEach((cb) => {
+          cb.onchange = () => { if (cb.checked) selectedFileIds.add(cb.dataset.pickFile); else selectedFileIds.delete(cb.dataset.pickFile); };
+        });
+      };
+      bindAttPicker();
+      field("att-search").oninput = (e) => {
+        attachQuery = e.target.value;
+        attPicker.innerHTML = renderAttachmentPickerSection(selectedNoteIds, selectedFileIds, user, attachQuery);
+        bindAttPicker();
+      };
+      const attUploadInp = field("att-upload-inp");
+      field("att-upload-btn").onclick = () => attUploadInp.click();
+      attUploadInp.onchange = (e) => {
+        Deskora.Views.Files?.uploadFilesToVault?.(e.target.files, { scope: field("scope").value }, (uploaded) => {
+          (uploaded || []).forEach((f) => selectedFileIds.add(f.id));
+          attPicker.innerHTML = renderAttachmentPickerSection(selectedNoteIds, selectedFileIds, user, attachQuery);
+          bindAttPicker();
+        });
+      };
+
       form.onsubmit = async (event) => {
         event.preventDefault();
         const title = taskTitle();
@@ -239,6 +412,8 @@
           scope: field("scope").value,
           assigneeId: field("assignee").value || null,
           tags: field("tags").value.split(","),
+          linkedNoteIds: Array.from(selectedNoteIds),
+          linkedFileIds: Array.from(selectedFileIds),
           subtasks: readSubtasks(),
         };
         const submit = form.querySelector('[type="submit"]');
@@ -256,7 +431,7 @@
           submit.disabled = false;
         }
       };
-    });
+    }, { wide: true });
   }
 
   function taskMetadata(task, today, users, showStatus = false) {
@@ -276,9 +451,11 @@
 
   function taskActions(task, user) {
     const id = escapeHtml(task.id);
+    const editable = Store.canEditItem(user, task);
     return `<div class="toolbar-group">
       <button type="button" class="btn btn-xs" data-task-details="${id}">💬 ${(task.comments || []).length} · ${escapeHtml(t("open_details"))}</button>
-      ${Store.canEditItem(user, task) ? `<button type="button" class="btn btn-xs" data-task-edit="${id}">${escapeHtml(t("edit"))}</button>` : ""}
+      ${editable ? `<button type="button" class="btn btn-xs" data-task-attach="${id}" title="Attach notes or files">📎</button>` : ""}
+      ${editable ? `<button type="button" class="btn btn-xs" data-task-edit="${id}">${escapeHtml(t("edit"))}</button>` : ""}
       ${Store.canDeleteItem(user, task) ? `<button type="button" class="btn btn-xs btn-ghost text-danger" data-task-del="${id}">${escapeHtml(t("del"))}</button>` : ""}
     </div>`;
   }
@@ -293,6 +470,7 @@
           ${task.description ? `<p class="task-description text-muted">${escapeHtml(task.description)}</p>` : ""}
           <span class="badge ${priorityBadge(task.priority)}">${escapeHtml(task.priority)}</span>
           ${taskMetadata(task, today, users, true)}
+          ${renderAttachmentChipsHtml(task, user)}
         </div>
       </div>
       ${taskActions(task, user)}
@@ -314,6 +492,7 @@
               </div>
               ${task.description ? `<p class="task-description text-muted">${escapeHtml(task.description)}</p>` : ""}
               ${taskMetadata(task, today, users)}
+              ${renderAttachmentChipsHtml(task, user)}
               <div class="kanban-card-actions">
                 ${editable ? `<select data-kanban-move="${escapeHtml(task.id)}" aria-label="Move ${escapeHtml(task.title)}">${statusOptions(task.status)}</select>` : ""}
                 ${taskActions(task, user)}
@@ -389,6 +568,7 @@
             ${assignee ? `(@${escapeHtml(assignee.username || "")})` : ""}
             · Owner: ${escapeHtml(owner ? owner.name : "Unknown")}
           </div>
+          ${renderAttachmentChipsHtml(task, user)}
         </div>
 
         <hr style="border:none; border-top:1px solid var(--border); margin:0;" />
@@ -422,6 +602,7 @@
     `;
 
     Store.openModal(task.title, html, (body) => {
+      bindAttachmentChipClicks(body, ctx);
       body.querySelectorAll("[data-mention]").forEach((btn) => {
         btn.onclick = () => {
           const input = body.querySelector("#comment-input");
@@ -473,7 +654,10 @@
       if (uiState.priorityFilter !== "all" && task.priority !== uiState.priorityFilter) return false;
       if (uiState.scopeFilter !== "all" && task.scope !== uiState.scopeFilter) return false;
       if (uiState.assigneeFilter !== "all" && task.assigneeId !== uiState.assigneeFilter) return false;
-      return `${task.title} ${task.description} ${Tasks.labels(task.tags).join(" ")}`.toLowerCase().includes(query);
+      const att = getResolvedAttachments(task, user);
+      if (uiState.attachmentsOnly && !att.notes.length && !att.files.length) return false;
+      const attNames = att.notes.map((n) => n.title).concat(att.files.map((f) => f.name)).join(" ");
+      return `${task.title} ${task.description} ${Tasks.labels(task.tags).join(" ")} ${attNames}`.toLowerCase().includes(query);
     });
     const users = new Map(Store.getState().users.map((entry) => [entry.id, entry]));
 
@@ -494,6 +678,7 @@
           <select id="task-priority-filter" aria-label="Filter by priority">${options([["all", t("all_priorities")], ...Tasks.priorities.map((value) => [value, titleCase(value)])], uiState.priorityFilter)}</select>
           <select id="task-assignee-filter" aria-label="${escapeHtml(t("assignee"))}">${options([["all", t("all_assignees")], ...Array.from(users.values(), (candidate) => [candidate.id, candidate.name])], uiState.assigneeFilter)}</select>
           <select id="task-scope-filter" aria-label="Filter by scope">${options([["all", t("all_scopes")], ["personal", "Personal"], ["shared", "Shared"]], uiState.scopeFilter)}</select>
+          <button type="button" class="btn btn-sm ${uiState.attachmentsOnly ? "btn-primary" : ""}" id="task-att-filter">📎 Attached</button>
         </div>
         <span class="text-muted">${filtered.length} ${filtered.length === 1 ? "task" : "tasks"}</span>
       </div>
@@ -535,6 +720,8 @@
     container.querySelector("#task-priority-filter").onchange = (event) => { uiState.priorityFilter = event.target.value; render(container, ctx); };
     container.querySelector("#task-scope-filter").onchange = (event) => { uiState.scopeFilter = event.target.value; render(container, ctx); };
     container.querySelector("#task-assignee-filter").onchange = (event) => { uiState.assigneeFilter = event.target.value; render(container, ctx); };
+    container.querySelector("#task-att-filter").onclick = () => { uiState.attachmentsOnly = !uiState.attachmentsOnly; render(container, ctx); };
+    bindAttachmentChipClicks(container.querySelector("#tasks-stage"), ctx);
 
     async function refreshAfter(action) {
       try {
@@ -553,6 +740,9 @@
     });
     container.querySelectorAll("[data-task-edit]").forEach((button) => {
       button.onclick = () => openTaskModal(button.dataset.taskEdit, ctx);
+    });
+    container.querySelectorAll("[data-task-attach]").forEach((button) => {
+      button.onclick = () => openAttachModal(button.dataset.taskAttach, ctx);
     });
     container.querySelectorAll("[data-task-details]").forEach((button) => {
       button.onclick = () => openTaskDetailsModal(button.dataset.taskDetails, ctx);
@@ -588,6 +778,7 @@
     render,
     openTaskModal,
     openTaskDetailsModal,
+    openAttachModal,
     persistTaskUpdate: Tasks.update,
     getTopbarActions: (ctx) => Store.canWrite(Auth.getCurrentUser())
       ? [{ label: t("new_task"), variant: "btn-primary", onClick: () => openTaskModal(null, ctx) }]

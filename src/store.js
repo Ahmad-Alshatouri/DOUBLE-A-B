@@ -9,6 +9,7 @@
   const TOKEN_KEY = "deskora_v1_token";
   const LOCAL_KEY = "deskora_v1_fallback_state";
   const PREFS_KEY = "deskora_v1_prefs";
+  const AI_SETTINGS_KEY = "deskora_v1_ai_settings";
 
   let backendAvailable = false;
   let currentUser = null;
@@ -204,7 +205,19 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.users)) {
-          if (addNewYearEvents(parsed)) saveLocalFallback(parsed);
+          let dirty = addNewYearEvents(parsed);
+          (parsed.tasks || []).forEach((t) => {
+            if (!Array.isArray(t.linkedNoteIds)) { t.linkedNoteIds = []; dirty = true; }
+            if (!Array.isArray(t.linkedFileIds)) { t.linkedFileIds = []; dirty = true; }
+          });
+          (parsed.notes || []).forEach((n) => {
+            if (!Array.isArray(n.tags)) { n.tags = []; dirty = true; }
+          });
+          (parsed.files || []).forEach((f) => {
+            if (!Array.isArray(f.tags)) { f.tags = []; dirty = true; }
+            if (typeof f.pinned !== "boolean") { f.pinned = false; dirty = true; }
+          });
+          if (dirty) saveLocalFallback(parsed);
           return parsed;
         }
       }
@@ -220,15 +233,18 @@
         { id: "usr_viewer_jamie", name: "Jamie Park", username: "jamie", email: "jamie@deskora.app", passwordHash: hashLocal("viewer123"), role: "viewer", title: "Stakeholder Viewer", active: true, theme: "light", lang: "en", createdAt: now },
       ],
       tasks: [
-        { id: "tsk_1", title: "Shared v1 Workspace Kickoff", description: "Assign tasks and test @mentions.", status: "in_progress", priority: "high", dueDate: today, tags: ["v1"], scope: "shared", ownerId: "usr_admin_alex", assigneeId: "usr_member_sam", comments: [{ id: "cmt_1", taskId: "tsk_1", authorId: "usr_admin_alex", body: "Welcome @sam and @jamie!", mentions: ["usr_member_sam", "usr_viewer_jamie"], createdAt: now }], createdAt: now, updatedAt: now },
+        { id: "tsk_1", title: "Shared v1 Workspace Kickoff", description: "Assign tasks and test @mentions.", status: "in_progress", priority: "high", dueDate: today, tags: ["v1"], linkedNoteIds: ["nte_1"], linkedFileIds: ["fil_1"], scope: "shared", ownerId: "usr_admin_alex", assigneeId: "usr_member_sam", comments: [{ id: "cmt_1", taskId: "tsk_1", authorId: "usr_admin_alex", body: "Welcome @sam and @jamie!", mentions: ["usr_member_sam", "usr_viewer_jamie"], createdAt: now }], createdAt: now, updatedAt: now },
       ],
       notes: [
         { id: "nte_1", title: "Deskora v1 Guide", content: "# Deskora v1\n\nOffline fallback mode active.", folder: "Shared", tags: ["guide"], pinned: true, scope: "shared", ownerId: "usr_admin_alex", createdAt: now, updatedAt: now },
+        { id: "nte_2", title: "Q4 Release Planning Meeting", content: "# Q4 Release Planning Meeting\n\nDiscussed final milestones for the Notes & File Vault update.\n\n## Action Items\n- [ ] Finalize QA checklist for file previews by Friday\n- [ ] Need to review shared permissions with Sam tomorrow\n- [ ] Urgent: Update onboarding guide today", folder: "Meeting Notes", tags: ["meeting", "release"], pinned: false, scope: "shared", ownerId: "usr_admin_alex", createdAt: now, updatedAt: now },
       ],
       events: [
         { id: "evt_1", title: "Team Sync", date: today, startTime: "10:00", endTime: "10:45", category: "meeting", notes: "", scope: "shared", ownerId: "usr_admin_alex", createdAt: now },
       ],
-      files: [],
+      files: [
+        { id: "fil_1", name: "deskora-v1-roles.md", folder: "Shared Resources", mimeType: "text/markdown", size: 142, isDataUrl: false, pinned: true, content: "# Deskora v1 Role Matrix\n\n- **Admin**: Full access\n- **Member**: Edit shared & personal items\n- **Viewer**: Read-only", tags: ["rbac", "docs"], scope: "shared", ownerId: "usr_admin_alex", createdAt: now, updatedAt: now },
+      ],
       timerSessions: [],
       notifications: [],
       activityFeed: [],
@@ -329,6 +345,99 @@
     return canWrite(user);
   }
 
+  function parseTags(raw) {
+    const seen = new Set();
+    return String(raw || "")
+      .split(",")
+      .map((s) => s.trim().replace(/^#+/, ""))
+      .filter((tag) => {
+        if (!tag) return false;
+        const key = tag.toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+  }
+
+  function getAiSettings() {
+    try {
+      const raw = global.localStorage.getItem(AI_SETTINGS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return {
+            provider: parsed.provider || "local",
+            apiKey: parsed.apiKey || "",
+            model: parsed.model || "",
+          };
+        }
+      }
+    } catch (e) {}
+    return { provider: "local", apiKey: "", model: "" };
+  }
+
+  function saveAiSettings(settings) {
+    try {
+      global.localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings || {}));
+    } catch (e) {}
+  }
+
+  function getTasksForNote(noteId, user) {
+    return state.tasks.filter(
+      (t) => canSeeItem(user, t) && Array.isArray(t.linkedNoteIds) && t.linkedNoteIds.includes(noteId)
+    );
+  }
+
+  function getTasksForFile(fileId, user) {
+    return state.tasks.filter(
+      (t) => canSeeItem(user, t) && Array.isArray(t.linkedFileIds) && t.linkedFileIds.includes(fileId)
+    );
+  }
+
+  async function updateTaskLinks(taskId, key, itemId, add) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) return false;
+    const current = Array.isArray(task[key]) ? task[key].slice() : [];
+    const exists = current.includes(itemId);
+    if (add && exists) return false;
+    if (!add && !exists) return false;
+    const next = add ? [...current, itemId] : current.filter((x) => x !== itemId);
+    if (Deskora.Tasks && Deskora.Tasks.update) {
+      await Deskora.Tasks.update(taskId, { [key]: next });
+      return true;
+    }
+    return false;
+  }
+
+  function linkNoteToTask(taskId, noteId) {
+    return updateTaskLinks(taskId, "linkedNoteIds", noteId, true);
+  }
+
+  function unlinkNoteFromTask(taskId, noteId) {
+    return updateTaskLinks(taskId, "linkedNoteIds", noteId, false);
+  }
+
+  function linkFileToTask(taskId, fileId) {
+    return updateTaskLinks(taskId, "linkedFileIds", fileId, true);
+  }
+
+  function unlinkFileFromTask(taskId, fileId) {
+    return updateTaskLinks(taskId, "linkedFileIds", fileId, false);
+  }
+
+  function getStorageUsage() {
+    let usedBytes = 0;
+    try {
+      usedBytes = new Blob([JSON.stringify(state.files || [])]).size;
+    } catch (e) {}
+    const maxBytes = 5 * 1024 * 1024;
+    return {
+      usedBytes,
+      maxBytes,
+      percent: Math.min(100, Math.round((usedBytes / maxBytes) * 100)),
+    };
+  }
+
   function showToast(message, variant) {
     const container = document.getElementById("toast-container");
     if (!container) return;
@@ -343,11 +452,13 @@
     }, 3200);
   }
 
-  function openModal(title, htmlContent, onMount) {
+  function openModal(title, htmlContent, onMount, options) {
     const backdrop = document.getElementById("app-modal");
+    const cardEl = document.getElementById("app-modal-card");
     const titleEl = document.getElementById("app-modal-title");
     const bodyEl = document.getElementById("app-modal-body");
     if (!backdrop || !titleEl || !bodyEl) return;
+    if (cardEl) cardEl.classList.toggle("wide", Boolean(options && options.wide));
     titleEl.textContent = title;
     bodyEl.innerHTML = htmlContent;
     backdrop.classList.remove("hidden");
@@ -358,6 +469,8 @@
 
   function closeModal() {
     const backdrop = document.getElementById("app-modal");
+    const cardEl = document.getElementById("app-modal-card");
+    if (cardEl) cardEl.classList.remove("wide");
     if (backdrop) backdrop.classList.add("hidden");
   }
 
@@ -369,6 +482,16 @@
     formatDateShort,
     formatRelativeTime,
     formatBytes,
+    parseTags,
+    getAiSettings,
+    saveAiSettings,
+    getTasksForNote,
+    getTasksForFile,
+    linkNoteToTask,
+    unlinkNoteFromTask,
+    linkFileToTask,
+    unlinkFileFromTask,
+    getStorageUsage,
     detectBackend,
     isBackendMode: () => backendAvailable,
     api,

@@ -359,6 +359,16 @@
             navigate("notes");
             Deskora.Views.Notes.createNewNote(ctx);
           },
+        },
+        {
+          label: "AI Summarize Selected Note & Extract Tasks",
+          hint: "AI Action",
+          run: () => {
+            navigate("notes");
+            const active = Deskora.Views.Notes.getSelectedNote?.();
+            if (active && Deskora.AI) Deskora.AI.openSummarizerModal(active, ctx);
+            else Store.showToast("Select or create a note first.", "info");
+          },
         }
       );
     }
@@ -403,6 +413,34 @@
             run: () => {
               navigate("tasks");
               Deskora.Views.Tasks.openTaskDetailsModal(t.id, ctx);
+            },
+          })
+        );
+
+      state.notes
+        .filter((n) => Store.canSeeItem(user, n) && `${n.title} ${n.folder} ${(n.tags || []).join(" ")}`.toLowerCase().includes(q))
+        .slice(0, 5)
+        .forEach((n) =>
+          items.push({
+            label: n.title,
+            hint: `Note (${n.folder})`,
+            run: () => {
+              Deskora.Views.Notes.selectNote(n.id);
+              navigate("notes");
+            },
+          })
+        );
+
+      state.files
+        .filter((f) => Store.canSeeItem(user, f) && `${f.name} ${f.folder} ${(f.tags || []).join(" ")}`.toLowerCase().includes(q))
+        .slice(0, 5)
+        .forEach((f) =>
+          items.push({
+            label: f.name,
+            hint: `File (${f.folder})`,
+            run: () => {
+              navigate("files");
+              Deskora.Views.Files.openPreviewModal(f, ctx);
             },
           })
         );

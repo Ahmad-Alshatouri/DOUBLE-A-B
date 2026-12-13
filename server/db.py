@@ -89,6 +89,8 @@ def init_db(db_path: Path | str | None = None, seed: bool = True) -> None:
         task_columns = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
         task_additions = {
             "subtasks_json": "TEXT NOT NULL DEFAULT '[]'",
+            "linked_note_ids_json": "TEXT NOT NULL DEFAULT '[]'",
+            "linked_file_ids_json": "TEXT NOT NULL DEFAULT '[]'",
             "recurrence": "TEXT NOT NULL DEFAULT 'none'",
             "recurrence_day": "INTEGER NOT NULL DEFAULT 0",
             "next_occurrence_id": "TEXT NOT NULL DEFAULT ''",
@@ -98,6 +100,9 @@ def init_db(db_path: Path | str | None = None, seed: bool = True) -> None:
         for name, definition in task_additions.items():
             if name not in task_columns:
                 conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
+        file_columns = {row["name"] for row in conn.execute("PRAGMA table_info(files)")}
+        if "pinned" not in file_columns:
+            conn.execute("ALTER TABLE files ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
         if seed:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
             version = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -183,6 +188,8 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
             "high",
             today,
             json.dumps(["backend", "v1"]),
+            json.dumps(["nte_2"]),
+            json.dumps(["fil_2"]),
             "shared",
             admin_id,
             member_id,
@@ -197,6 +204,8 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
             "urgent",
             tomorrow,
             json.dumps(["collab", "qa"]),
+            json.dumps(["nte_1"]),
+            json.dumps(["fil_1"]),
             "shared",
             member_id,
             admin_id,
@@ -211,6 +220,8 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
             "medium",
             plus3,
             json.dumps(["rbac", "security"]),
+            json.dumps([]),
+            json.dumps([]),
             "shared",
             admin_id,
             viewer_id,
@@ -225,6 +236,8 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
             "low",
             minus1,
             json.dumps(["cleanup"]),
+            json.dumps([]),
+            json.dumps([]),
             "shared",
             member_id,
             member_id,
@@ -234,8 +247,8 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
     ]
     conn.executemany(
         """
-        INSERT INTO tasks (id, title, description, status, priority, due_date, tags_json, scope, owner_id, assignee_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO tasks (id, title, description, status, priority, due_date, tags_json, linked_note_ids_json, linked_file_ids_json, scope, owner_id, assignee_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         tasks,
     )
@@ -288,6 +301,18 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
             0,
             "shared",
             member_id,
+            now,
+            now,
+        ),
+        (
+            "nte_3",
+            "Q4 Release Planning Meeting",
+            "# Q4 Release Planning Meeting\n\nDiscussed final milestones for the Notes & File Vault update and team QA schedule.\n\n## Decisions\n- Keep shared SQLite sync and offline fallback aligned\n- Attach reference specs directly to Kanban and list task cards\n\n## Action Items\n- [ ] Finalize QA checklist for file previews by Friday\n- [ ] Need to review shared permissions with Sam tomorrow\n- [ ] Urgent: Update onboarding guide with shortcut examples today\n- Schedule 30-minute stakeholder walkthrough next week",
+            "Meeting Notes",
+            json.dumps(["meeting", "release", "q4"]),
+            0,
+            "shared",
+            admin_id,
             now,
             now,
         ),
@@ -357,6 +382,7 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
             0,
             "# Deskora v1 Role Matrix\n\n- **Admin**: Full access + user management + reset/import\n- **Member**: Create/edit shared & personal items, comment & @mention\n- **Viewer**: Read-only access (UI hides write/delete actions)\n",
             json.dumps(["rbac", "docs"]),
+            1,
             "shared",
             admin_id,
             now,
@@ -371,6 +397,7 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
             0,
             "PORT=8000\nDESKORA_DB_PATH=./server/deskora.db\nDESKORA_SECRET=change-me-in-production\n",
             json.dumps(["deploy"]),
+            0,
             "shared",
             member_id,
             now,
@@ -379,8 +406,8 @@ def seed_demo_data(conn: sqlite3.Connection) -> None:
     ]
     conn.executemany(
         """
-        INSERT INTO files (id, name, folder, mime_type, size, is_data_url, content, tags_json, scope, owner_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO files (id, name, folder, mime_type, size, is_data_url, content, tags_json, pinned, scope, owner_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         files,
     )

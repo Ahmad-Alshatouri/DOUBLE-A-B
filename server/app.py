@@ -136,6 +136,19 @@ def task_labels(value: Any) -> list[str]:
     return labels
 
 
+def id_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    seen = set()
+    out = []
+    for item in value:
+        text = str(item or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
+
+
 def task_subtasks(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
@@ -163,12 +176,16 @@ def update_task_schedule(task: dict[str, Any], body: dict[str, Any]) -> None:
 
 
 def insert_task(conn, task: dict[str, Any]) -> None:
+    task.setdefault("linked_note_ids_json", "[]")
+    task.setdefault("linked_file_ids_json", "[]")
     conn.execute(
         """
-        INSERT INTO tasks (id, title, description, status, priority, due_date, tags_json, scope,
+        INSERT INTO tasks (id, title, description, status, priority, due_date, tags_json,
+                           linked_note_ids_json, linked_file_ids_json, scope,
                            owner_id, assignee_id, created_at, updated_at, subtasks_json,
                            recurrence, recurrence_day, completed_at)
-        VALUES (:id, :title, :description, :status, :priority, :due_date, :tags_json, :scope,
+        VALUES (:id, :title, :description, :status, :priority, :due_date, :tags_json,
+                :linked_note_ids_json, :linked_file_ids_json, :scope,
                 :owner_id, :assignee_id, :created_at, :updated_at, :subtasks_json,
                 :recurrence, :recurrence_day, :completed_at)
         """,
@@ -312,6 +329,8 @@ def build_workspace_payload(conn, current_user: dict[str, Any]) -> dict[str, Any
                     "priority": t["priority"],
                     "dueDate": t["due_date"],
                     "tags": json.loads(t["tags_json"] or "[]"),
+                    "linkedNoteIds": json.loads(t["linked_note_ids_json"] or "[]"),
+                    "linkedFileIds": json.loads(t["linked_file_ids_json"] or "[]"),
                     "subtasks": json.loads(t["subtasks_json"] or "[]"),
                     "recurrence": t["recurrence"],
                     "recurrenceDay": t["recurrence_day"],
@@ -364,7 +383,7 @@ def build_workspace_payload(conn, current_user: dict[str, Any]) -> dict[str, Any
             )
 
     files = []
-    for f in conn.execute("SELECT * FROM files ORDER BY updated_at DESC").fetchall():
+    for f in conn.execute("SELECT * FROM files ORDER BY pinned DESC, updated_at DESC").fetchall():
         if can_see(current_user, f["scope"], f["owner_id"]):
             files.append(
                 {
@@ -376,6 +395,7 @@ def build_workspace_payload(conn, current_user: dict[str, Any]) -> dict[str, Any
                     "isDataUrl": bool(f["is_data_url"]),
                     "content": f["content"],
                     "tags": json.loads(f["tags_json"] or "[]"),
+                    "pinned": bool(f["pinned"]),
                     "scope": f["scope"],
                     "ownerId": f["owner_id"],
                     "createdAt": f["created_at"],
@@ -718,6 +738,8 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                 "status": status,
                 "priority": priority,
                 "tags_json": json.dumps(task_labels(body.get("tags"))),
+                "linked_note_ids_json": json.dumps(id_list(body.get("linkedNoteIds"))),
+                "linked_file_ids_json": json.dumps(id_list(body.get("linkedFileIds"))),
                 "scope": scope,
                 "owner_id": user["id"],
                 "assignee_id": assignee_id,
@@ -785,13 +807,18 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                 )
                 if "tags" in body:
                     task["tags_json"] = json.dumps(task_labels(body["tags"]))
+                if "linkedNoteIds" in body:
+                    task["linked_note_ids_json"] = json.dumps(id_list(body["linkedNoteIds"]))
+                if "linkedFileIds" in body:
+                    task["linked_file_ids_json"] = json.dumps(id_list(body["linkedFileIds"]))
                 update_task_schedule(task, body)
 
                 conn.execute(
                     """
                     UPDATE tasks
                     SET title=:title, description=:description, status=:status, priority=:priority,
-                        due_date=:due_date, tags_json=:tags_json, scope=:scope, assignee_id=:assignee_id,
+                        due_date=:due_date, tags_json=:tags_json, linked_note_ids_json=:linked_note_ids_json,
+                        linked_file_ids_json=:linked_file_ids_json, scope=:scope, assignee_id=:assignee_id,
                         updated_at=:updated_at, subtasks_json=:subtasks_json, recurrence=:recurrence,
                         recurrence_day=:recurrence_day, board_order=:board_order, completed_at=:completed_at
                     WHERE id=:id
@@ -972,14 +999,16 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                     self.send_json(HTTPStatus.FORBIDDEN, {"error": "No permission to edit this note"})
                     return
                 now = db.utc_now_iso()
+                next_tags = json.dumps(task_labels(body["tags"])) if "tags" in body else row["tags_json"]
                 conn.execute(
                     """
-                    UPDATE notes SET title=?, content=?, folder=?, pinned=?, scope=?, updated_at=? WHERE id=?
+                    UPDATE notes SET title=?, content=?, folder=?, tags_json=?, pinned=?, scope=?, updated_at=? WHERE id=?
                     """,
                     (
                         str(body.get("title", row["title"])).strip() or "Untitled Note",
                         str(body.get("content", row["content"])),
                         str(body.get("folder", row["folder"])),
+                        next_tags,
                         1 if body.get("pinned", bool(row["pinned"])) else 0,
                         body.get("scope", row["scope"]),
                         now,
@@ -994,6 +1023,13 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                     self.send_json(HTTPStatus.FORBIDDEN, {"error": "No permission to delete this note"})
                     return
                 conn.execute("DELETE FROM notes WHERE id = ?", (nid,))
+                for trow in conn.execute("SELECT id, linked_note_ids_json FROM tasks").fetchall():
+                    ids = json.loads(trow["linked_note_ids_json"] or "[]")
+                    if nid in ids:
+                        conn.execute(
+                            "UPDATE tasks SET linked_note_ids_json = ? WHERE id = ?",
+                            (json.dumps([x for x in ids if x != nid]), trow["id"]),
+                        )
                 record_activity(conn, user, "NOTE_DELETED", "note", nid, row["title"])
                 conn.commit()
                 self.send_json(HTTPStatus.OK, {"ok": True})
@@ -1088,8 +1124,8 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                 scope = "shared"
             conn.execute(
                 """
-                INSERT INTO files (id, name, folder, mime_type, size, is_data_url, content, tags_json, scope, owner_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO files (id, name, folder, mime_type, size, is_data_url, content, tags_json, pinned, scope, owner_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fid,
@@ -1099,7 +1135,8 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                     int(body.get("size", 0)),
                     1 if body.get("isDataUrl") else 0,
                     str(body.get("content", "")),
-                    json.dumps(body.get("tags") or []),
+                    json.dumps(task_labels(body.get("tags"))),
+                    1 if body.get("pinned") else 0,
                     scope,
                     user["id"],
                     now,
@@ -1112,20 +1149,51 @@ class DeskoraHandler(BaseHTTPRequestHandler):
             return
 
         m_file = re.fullmatch(r"/api/files/([^/]+)", path)
-        if method == "DELETE" and m_file:
+        if m_file:
             fid = m_file.group(1)
             row = conn.execute("SELECT * FROM files WHERE id = ?", (fid,)).fetchone()
             if not row:
                 self.send_json(HTTPStatus.NOT_FOUND, {"error": "File not found"})
                 return
-            if not can_delete_item(user, row["scope"], row["owner_id"]):
-                self.send_json(HTTPStatus.FORBIDDEN, {"error": "No permission to delete file"})
+            if method == "PATCH":
+                if not can_edit_item(user, row["scope"], row["owner_id"]):
+                    self.send_json(HTTPStatus.FORBIDDEN, {"error": "No permission to edit file"})
+                    return
+                now = db.utc_now_iso()
+                next_name = str(body.get("name", row["name"])).strip() or row["name"]
+                next_folder = str(body.get("folder", row["folder"])).strip() or "Documents"
+                next_tags = json.dumps(task_labels(body["tags"])) if "tags" in body else row["tags_json"]
+                next_pinned = 1 if body.get("pinned", bool(row["pinned"])) else 0
+                next_scope = body.get("scope", row["scope"])
+                if next_scope not in ("personal", "shared"):
+                    next_scope = row["scope"]
+                next_content = str(body["content"]) if "content" in body and not bool(row["is_data_url"]) else row["content"]
+                next_size = len(next_content.encode("utf-8")) if "content" in body and not bool(row["is_data_url"]) else row["size"]
+                conn.execute(
+                    """
+                    UPDATE files SET name=?, folder=?, tags_json=?, pinned=?, scope=?, content=?, size=?, updated_at=? WHERE id=?
+                    """,
+                    (next_name, next_folder, next_tags, next_pinned, next_scope, next_content, next_size, now, fid),
+                )
+                conn.commit()
+                self.send_json(HTTPStatus.OK, {"ok": True})
                 return
-            conn.execute("DELETE FROM files WHERE id = ?", (fid,))
-            record_activity(conn, user, "FILE_DELETED", "file", fid, row["name"])
-            conn.commit()
-            self.send_json(HTTPStatus.OK, {"ok": True})
-            return
+            if method == "DELETE":
+                if not can_delete_item(user, row["scope"], row["owner_id"]):
+                    self.send_json(HTTPStatus.FORBIDDEN, {"error": "No permission to delete file"})
+                    return
+                conn.execute("DELETE FROM files WHERE id = ?", (fid,))
+                for trow in conn.execute("SELECT id, linked_file_ids_json FROM tasks").fetchall():
+                    ids = json.loads(trow["linked_file_ids_json"] or "[]")
+                    if fid in ids:
+                        conn.execute(
+                            "UPDATE tasks SET linked_file_ids_json = ? WHERE id = ?",
+                            (json.dumps([x for x in ids if x != fid]), trow["id"]),
+                        )
+                record_activity(conn, user, "FILE_DELETED", "file", fid, row["name"])
+                conn.commit()
+                self.send_json(HTTPStatus.OK, {"ok": True})
+                return
 
         # Timer sessions
         if method == "POST" and path == "/api/timer-sessions":
@@ -1277,10 +1345,14 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                 if type(anchor) is int and 1 <= anchor <= 31:
                     schedule["recurrence_day"] = anchor
                 conn.execute(
-                    """UPDATE tasks SET subtasks_json=?, recurrence=?, recurrence_day=?,
-                              next_occurrence_id=?, board_order=?, completed_at=? WHERE id=?""",
+                    """UPDATE tasks SET subtasks_json=?, linked_note_ids_json=?, linked_file_ids_json=?,
+                              recurrence=?, recurrence_day=?, next_occurrence_id=?, board_order=?, completed_at=? WHERE id=?""",
                     (
-                        schedule["subtasks_json"], schedule["recurrence"], schedule["recurrence_day"],
+                        schedule["subtasks_json"],
+                        json.dumps(id_list(t.get("linkedNoteIds"))),
+                        json.dumps(id_list(t.get("linkedFileIds"))),
+                        schedule["recurrence"],
+                        schedule["recurrence_day"],
                         t.get("nextOccurrenceId") if isinstance(t.get("nextOccurrenceId"), str) else "",
                         t.get("boardOrder") if type(t.get("boardOrder")) is int else None,
                         t.get("completedAt") if isinstance(t.get("completedAt"), str) else None,
@@ -1331,8 +1403,8 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                 owner = f.get("ownerId") if conn.execute("SELECT 1 FROM users WHERE id=?", (f.get("ownerId"),)).fetchone() else user["id"]
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO files (id, name, folder, mime_type, size, is_data_url, content, tags_json, scope, owner_id, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT OR REPLACE INTO files (id, name, folder, mime_type, size, is_data_url, content, tags_json, pinned, scope, owner_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         f["id"],
@@ -1343,6 +1415,7 @@ class DeskoraHandler(BaseHTTPRequestHandler):
                         1 if f.get("isDataUrl") else 0,
                         f.get("content", ""),
                         json.dumps(f.get("tags", [])),
+                        1 if f.get("pinned") else 0,
                         f.get("scope", "personal"),
                         owner,
                         f.get("createdAt", db.utc_now_iso()),

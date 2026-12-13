@@ -44,6 +44,16 @@
     });
   }
 
+  function idList(value) {
+    const seen = new Set();
+    return (Array.isArray(value) ? value : []).flatMap((item) => {
+      const text = typeof item === "string" ? item.trim() : "";
+      if (!text || seen.has(text)) return [];
+      seen.add(text);
+      return [text];
+    });
+  }
+
   function subtasks(value) {
     return (Array.isArray(value) ? value : []).flatMap((entry) => {
       const text = typeof entry === "string" ? entry : entry?.title;
@@ -68,6 +78,8 @@
       scope: input.scope === "personal" ? "personal" : "shared",
       assigneeId: input.assigneeId ?? null,
       tags: labels(input.tags),
+      linkedNoteIds: idList(input.linkedNoteIds),
+      linkedFileIds: idList(input.linkedFileIds),
       subtasks: subtasks(input.subtasks),
       recurrence,
       recurrenceDay: keepAnchor && previous.recurrenceDay ? previous.recurrenceDay : Number(dueDate.slice(-2)),

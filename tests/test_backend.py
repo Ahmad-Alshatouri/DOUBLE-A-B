@@ -163,6 +163,58 @@ class DeskoraBackendTests(unittest.TestCase):
         self.assertEqual(tasks[next_task["id"]]["dueDate"], "2028-03-06")
         self.assertLess(tasks[next_task["id"]]["boardOrder"], tasks["tsk_2"]["boardOrder"])
 
+    def test_notes_files_and_task_attachments(self) -> None:
+        member_token = self.login("sam@deskora.app", "member123")
+        viewer_token = self.login("jamie@deskora.app", "viewer123")
+
+        # Create a note and file
+        s_note, note_res = self.request(
+            "POST",
+            "/api/notes",
+            {"title": "Vault Spec", "folder": "Work", "tags": ["spec"], "content": "- [ ] Review vault", "scope": "shared"},
+            token=member_token,
+        )
+        self.assertEqual(s_note, 201)
+        note_id = note_res["id"]
+
+        s_file, file_res = self.request(
+            "POST",
+            "/api/files",
+            {"name": "metrics.csv", "folder": "Documents", "mimeType": "text/csv", "size": 12, "content": "a,b\n1,2", "tags": ["csv"], "scope": "shared"},
+            token=member_token,
+        )
+        self.assertEqual(s_file, 201)
+        file_id = file_res["id"]
+
+        # Update tags on note and pin/move file (viewer blocked)
+        self.assertEqual(self.request("PATCH", f"/api/files/{file_id}", {"pinned": True}, token=viewer_token)[0], 403)
+        self.assertEqual(self.request("PATCH", f"/api/notes/{note_id}", {"tags": ["spec", "qa"]}, token=member_token)[0], 200)
+        self.assertEqual(self.request("PATCH", f"/api/files/{file_id}", {"pinned": True, "folder": "Meeting Assets", "tags": ["csv", "v1"]}, token=member_token)[0], 200)
+
+        # Create task with linkedNoteIds and linkedFileIds
+        s_task, task_res = self.request(
+            "POST",
+            "/api/tasks",
+            {"title": "Attached Task", "linkedNoteIds": [note_id], "linkedFileIds": [file_id], "scope": "shared"},
+            token=member_token,
+        )
+        self.assertEqual(s_task, 201)
+        task_id = task_res["id"]
+
+        _, ws = self.request("GET", "/api/workspace", token=member_token)
+        task = next(t for t in ws["tasks"] if t["id"] == task_id)
+        self.assertEqual(task["linkedNoteIds"], [note_id])
+        self.assertEqual(task["linkedFileIds"], [file_id])
+        f_obj = next(f for f in ws["files"] if f["id"] == file_id)
+        self.assertTrue(f_obj["pinned"])
+        self.assertEqual(f_obj["folder"], "Meeting Assets")
+
+        # Deleting note removes dangling reference on task
+        self.assertEqual(self.request("DELETE", f"/api/notes/{note_id}", token=member_token)[0], 200)
+        _, ws2 = self.request("GET", "/api/workspace", token=member_token)
+        task2 = next(t for t in ws2["tasks"] if t["id"] == task_id)
+        self.assertEqual(task2["linkedNoteIds"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
